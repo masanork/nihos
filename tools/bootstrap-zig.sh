@@ -44,16 +44,46 @@ mkdir -p "$repo_root/.tools"
 stage=$(mktemp -d "$repo_root/.tools/zig-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 
+verify_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual_sha256=$(sha256sum "$1" | awk '{print $1}')
+    else
+        actual_sha256=$(shasum -a 256 "$1" | awk '{print $1}')
+    fi
+    [ "$actual_sha256" = "$sha256" ]
+}
+
 echo "Downloading pinned Zig $version ($archive)" >&2
-curl -fsSL --retry 4 --retry-delay 2 --retry-max-time 120 --connect-timeout 15 --max-time 60 \
-    "https://ziglang.org/download/$version/$archive" -o "$stage/$archive"
-if command -v sha256sum >/dev/null 2>&1; then
-    actual_sha256=$(sha256sum "$stage/$archive" | awk '{print $1}')
-else
-    actual_sha256=$(shasum -a 256 "$stage/$archive" | awk '{print $1}')
-fi
-if [ "$actual_sha256" != "$sha256" ]; then
-    echo "Zig archive checksum mismatch" >&2
+url="https://ziglang.org/download/$version/$archive"
+attempt=1
+downloaded=0
+while [ "$attempt" -le 6 ]; do
+    if curl -fsSL -C - --connect-timeout 20 --speed-limit 4096 --speed-time 30 --max-time 600 \
+        "$url" -o "$stage/$archive"; then
+        if verify_sha256 "$stage/$archive"; then
+            downloaded=1
+            break
+        fi
+        echo "Zig archive checksum mismatch on attempt $attempt; retrying cleanly" >&2
+        rm -f "$stage/$archive"
+    else
+        status=$?
+        if [ -f "$stage/$archive" ] && verify_sha256 "$stage/$archive"; then
+            downloaded=1
+            break
+        fi
+        # Exit 33 (range unsupported) or HTTP errors (22, e.g. 416) warrant a clean retry.
+        if [ "$status" -eq 33 ] || [ "$status" -eq 22 ]; then
+            rm -f "$stage/$archive"
+        fi
+    fi
+    if [ "$attempt" -lt 6 ]; then
+        sleep $((attempt * 5))
+    fi
+    attempt=$((attempt + 1))
+done
+if [ "$downloaded" -ne 1 ]; then
+    echo "Failed to download verified Zig archive after 6 attempts" >&2
     exit 1
 fi
 
