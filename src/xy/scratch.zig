@@ -987,7 +987,8 @@ pub const Model = struct {
     }
     pub fn saveDocument(self: *Model, name: []const u8) linksection(scheme.code_section) scheme.Error!void {
         if (self.mode == .system) return error.EditorFailure;
-        try self.storage_client.save(name, self.doc.slice());
+        const payload = try scheme.storage.encodeDocument(&self.doc, &self.snapshot.bytes);
+        try self.storage_client.save(name, payload);
     }
     pub fn documentText(self: *Model) linksection(scheme.code_section) []const u8 {
         return self.doc.slice();
@@ -996,8 +997,7 @@ pub const Model = struct {
         if (self.mode == .system) return error.EditorFailure;
         // This foreground-only buffer is already reserved for system snapshots.
         const text = try self.storage_client.load(name, &self.snapshot.bytes);
-        self.doc.clear();
-        self.doc.insertUtf8(text) catch return error.EditorFailure;
+        try scheme.storage.decodeDocument(text, &self.doc);
         self.top_row = 0;
     }
     pub fn cameraInfo(self: *Model, camera_handle: i32) linksection(scheme.code_section) scheme.Error!camera.Info {

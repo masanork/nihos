@@ -1,7 +1,9 @@
 //! Copy-only storage client. Providers carry the authenticated principal and
 //! wait policy; Scheme supplies neither task identity nor SQLite/store pointers.
 const std = @import("std");
+const document = @import("document.zig");
 pub const code_section = if (@import("builtin").os.tag == .freestanding) ".flash.xytext" else if (@import("builtin").object_format == .macho) "__TEXT,__text" else ".text";
+pub const ruby_magic = "\x1eNIHOS-XY-RUBY-1\n";
 pub const Error = error{ StorageUnavailable, StorageBusy, StorageDenied, StorageStale, StorageFull, StorageNotFound, StorageLimit, StorageOutcomeUnknown, StorageFailed };
 pub const Operation = enum(u32) {
     query = 1,
@@ -163,6 +165,119 @@ pub fn validUtf8(bytes: []const u8) linksection(code_section) bool {
     return true;
 }
 
+inline fn appendBytes(out: []u8, pos: *usize, bytes: []const u8) Error!void {
+    if (bytes.len > out.len - pos.*) return error.StorageLimit;
+    @memcpy(out[pos.*..][0..bytes.len], bytes);
+    pos.* += bytes.len;
+}
+
+inline fn appendDecimalU32(out: []u8, pos: *usize, value: u32) Error!void {
+    var digits: [10]u8 = undefined;
+    var rest = value;
+    var start: usize = digits.len;
+    while (true) {
+        start -= 1;
+        digits[start] = @as(u8, @intCast(rest % 10)) + '0';
+        rest /= 10;
+        if (rest == 0) break;
+    }
+    try appendBytes(out, pos, digits[start..]);
+}
+
+inline fn parseDecimalField(data: []const u8, pos: *usize, delim: u8) Error!u32 {
+    const start = pos.*;
+    while (pos.* < data.len and data[pos.*] != delim) : (pos.* += 1) {}
+    if (pos.* >= data.len or pos.* == start) return error.StorageFailed;
+    const value = decimalU32(data[start..pos.*]) catch return error.StorageFailed;
+    pos.* += 1;
+    return value;
+}
+
+/// Encodes a Document for `buffer/save!`. Documents without ruby annotations
+/// stay raw UTF-8 unless their body starts with `ruby_magic`.
+pub inline fn encodeDocument(doc: anytype, out: []u8) Error![]const u8 {
+    const body = doc.slice();
+    if (doc.ruby_count == 0 and !std.mem.startsWith(u8, body, ruby_magic)) return body;
+    var pos: usize = 0;
+    try appendBytes(out, &pos, ruby_magic);
+    for (doc.ruby_spans[0..doc.ruby_count]) |span| {
+        const reading = doc.ruby_arena[span.ruby_start..span.ruby_end];
+        try appendDecimalU32(out, &pos, span.base_start);
+        try appendBytes(out, &pos, " ");
+        try appendDecimalU32(out, &pos, span.base_end);
+        try appendBytes(out, &pos, " ");
+        try appendDecimalU32(out, &pos, @intCast(reading.len));
+        try appendBytes(out, &pos, " ");
+        try appendBytes(out, &pos, reading);
+        try appendBytes(out, &pos, "\n");
+    }
+    try appendBytes(out, &pos, "\n");
+    try appendBytes(out, &pos, body);
+    return out[0..pos];
+}
+
+/// Decodes a `buffer/load!` payload into `doc`, validating body and ruby spans
+/// atomically before mutating `doc`.
+pub inline fn decodeDocument(data: []const u8, doc: anytype) Error!void {
+    if (!std.mem.startsWith(u8, data, ruby_magic)) {
+        if (data.len > doc.bytes.len) return error.StorageLimit;
+        if (!validUtf8(data)) return error.StorageFailed;
+        doc.clear();
+        doc.insertUtf8(data) catch return error.StorageFailed;
+        return;
+    }
+    var pos: usize = ruby_magic.len;
+    var span_count: usize = 0;
+    var ruby_bytes: usize = 0;
+    while (pos < data.len and data[pos] != '\n') {
+        _ = try parseDecimalField(data, &pos, ' ');
+        _ = try parseDecimalField(data, &pos, ' ');
+        const rlen = try parseDecimalField(data, &pos, ' ');
+        if (rlen == 0 or rlen > data.len - pos or pos + rlen >= data.len or data[pos + rlen] != '\n') return error.StorageFailed;
+        if (!validUtf8(data[pos .. pos + rlen])) return error.StorageFailed;
+        if (span_count >= doc.ruby_spans.len or rlen > doc.ruby_arena.len - ruby_bytes) return error.StorageLimit;
+        pos += rlen + 1;
+        span_count += 1;
+        ruby_bytes += rlen;
+    }
+    if (pos >= data.len or data[pos] != '\n') return error.StorageFailed;
+    const header_end = pos;
+    const body = data[header_end + 1 ..];
+    if (body.len > doc.bytes.len) return error.StorageLimit;
+    if (!validUtf8(body)) return error.StorageFailed;
+
+    var check_pos: usize = ruby_magic.len;
+    while (check_pos < header_end) {
+        const base_start = try parseDecimalField(data, &check_pos, ' ');
+        const base_end = try parseDecimalField(data, &check_pos, ' ');
+        const rlen = try parseDecimalField(data, &check_pos, ' ');
+        if (base_start >= base_end or base_end > body.len) return error.StorageFailed;
+        if (!document.isClusterBoundary(body, base_start) or !document.isClusterBoundary(body, base_end)) return error.StorageFailed;
+        check_pos += rlen + 1;
+    }
+
+    doc.clear();
+    doc.insertUtf8(body) catch return error.StorageFailed;
+    var load_pos: usize = ruby_magic.len;
+    while (load_pos < header_end) {
+        const base_start = try parseDecimalField(data, &load_pos, ' ');
+        const base_end = try parseDecimalField(data, &load_pos, ' ');
+        const rlen = try parseDecimalField(data, &load_pos, ' ');
+        const reading = data[load_pos .. load_pos + rlen];
+        const r_start = doc.ruby_bytes_used;
+        @memcpy(doc.ruby_arena[r_start .. r_start + reading.len], reading);
+        doc.ruby_bytes_used += @intCast(reading.len);
+        doc.ruby_spans[doc.ruby_count] = .{
+            .base_start = base_start,
+            .base_end = base_end,
+            .ruby_start = r_start,
+            .ruby_end = doc.ruby_bytes_used,
+        };
+        doc.ruby_count += 1;
+        load_pos += rlen + 1;
+    }
+}
+
 test "decimal storage replies round-trip without the std formatter" {
     const Fixed = struct {
         fn call(_: ?*anyopaque, request: Request, output: []u8) Error![]const u8 {
@@ -181,4 +296,56 @@ test "decimal storage replies round-trip without the std formatter" {
     try std.testing.expectError(error.StorageFailed, decimalU32("+7"));
     try std.testing.expectError(error.StorageFailed, decimalU32("4294967296"));
     try std.testing.expect(!validUtf8(&.{ 0xC0, 0x80 }));
+}
+
+test "document ruby envelope preserves plain text, ruby spans, and atomicity" {
+    const Doc = document.Document(256, 8, 256, 4, 64);
+    var doc = Doc{};
+    var scratch: [512]u8 = undefined;
+
+    // Plain document stays raw UTF-8 without header overhead.
+    try doc.insertUtf8("日本語の本文");
+    const plain = try encodeDocument(&doc, &scratch);
+    try std.testing.expectEqualStrings("日本語の本文", plain);
+
+    // Ruby-annotated document encodes as valid UTF-8 and round-trips both text and spans.
+    try doc.addRuby(0, 9, "にほんご");
+    try doc.addRuby(12, 18, "ほんぶん");
+    const encoded = try encodeDocument(&doc, &scratch);
+    try std.testing.expect(validUtf8(encoded));
+    try std.testing.expect(std.mem.startsWith(u8, encoded, ruby_magic));
+
+    var loaded = Doc{};
+    try decodeDocument(encoded, &loaded);
+    try std.testing.expectEqualStrings("日本語の本文", loaded.slice());
+    try std.testing.expectEqual(@as(u32, 2), loaded.ruby_count);
+    try std.testing.expectEqual(@as(u32, 0), loaded.ruby_spans[0].base_start);
+    try std.testing.expectEqual(@as(u32, 9), loaded.ruby_spans[0].base_end);
+    try std.testing.expectEqualStrings("にほんご", loaded.ruby_arena[loaded.ruby_spans[0].ruby_start..loaded.ruby_spans[0].ruby_end]);
+    try std.testing.expectEqual(@as(u32, 12), loaded.ruby_spans[1].base_start);
+    try std.testing.expectEqual(@as(u32, 18), loaded.ruby_spans[1].base_end);
+    try std.testing.expectEqualStrings("ほんぶん", loaded.ruby_arena[loaded.ruby_spans[1].ruby_start..loaded.ruby_spans[1].ruby_end]);
+
+    // Pathological plain text starting with ruby_magic round-trips losslessly.
+    var magic_doc = Doc{};
+    var scratch2: [512]u8 = undefined;
+    try magic_doc.insertUtf8(ruby_magic ++ "literal");
+    const escaped = try encodeDocument(&magic_doc, &scratch2);
+    var magic_loaded = Doc{};
+    try decodeDocument(escaped, &magic_loaded);
+    try std.testing.expectEqualStrings(ruby_magic ++ "literal", magic_loaded.slice());
+    try std.testing.expectEqual(@as(u32, 0), magic_loaded.ruby_count);
+
+    // Corrupt or unaligned ruby metadata fails atomically without altering existing doc.
+    try std.testing.expectError(error.StorageFailed, decodeDocument(ruby_magic ++ "1 3 3 あ\n\n日本語", &loaded));
+    try std.testing.expectError(error.StorageFailed, decodeDocument(ruby_magic ++ "0 99 3 あ\n\n日本語", &loaded));
+    try std.testing.expectEqualStrings("日本語の本文", loaded.slice());
+    try std.testing.expectEqual(@as(u32, 2), loaded.ruby_count);
+
+    // Oversized span count returns error.StorageLimit without mutating smaller target doc.
+    const SmallDoc = document.Document(256, 8, 256, 1, 64);
+    var small = SmallDoc{};
+    try small.insertUtf8("keep");
+    try std.testing.expectError(error.StorageLimit, decodeDocument(encoded, &small));
+    try std.testing.expectEqualStrings("keep", small.slice());
 }
