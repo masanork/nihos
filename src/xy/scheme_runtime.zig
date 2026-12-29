@@ -5570,7 +5570,7 @@ const ContinuationState = struct {
     // while control is yielded to the caller.
     const capacity = 95;
     const Frame = struct {
-        kind: enum { branch, call, sequence, logic_test, cond_test, let_init, member_scan, assoc_scan, append_copy, length_scan, list_build, reverse_copy, list_index, list_check, equal_pair, map_step },
+        kind: enum { branch, call, sequence, logic_test, cond_test, let_init, letrec_init, member_scan, assoc_scan, append_copy, length_scan, list_build, reverse_copy, list_index, list_check, equal_pair, map_step, quasiquote_step },
         expression: Ref,
         environment: Ref,
         cursor: Ref = 0,
@@ -5660,7 +5660,6 @@ const ContinuationState = struct {
             if (vm.heap[clauses].b != 0 or parts.len == 1) return error.Syntax;
             return self.sequence(vm, vm.heap[clause].b, env);
         }
-        if (parts.len >= 2 and vm.tagOf(parts[1]) == .symbol and std.mem.eql(u8, vm.string(parts[1]), "=>") and vm.lookup(env, parts[1]) == 0) return error.CannotCompile;
         try self.push(.{ .kind = .cond_test, .expression = original, .environment = env, .cursor = clauses });
         self.expression = parts[0];
         self.environment = env;
@@ -5683,7 +5682,11 @@ const ContinuationState = struct {
                 const c = vm.heap[r];
                 if (c.tag == .symbol) {
                     const found = vm.lookup(self.environment, r);
-                    if (found != 0) self.value = vm.heap[found].b else {
+                    if (found != 0) {
+                        const value = vm.heap[found].b;
+                        if (value == uninitialized_binding) return error.Unbound;
+                        self.value = value;
+                    } else {
                         const op = Runtime.opcode(vm.string(r)) orelse return error.Unbound;
                         if (@backingInt(op) < @backingInt(Op.add)) return error.Unbound;
                         self.value = makeImmediateOp(op);
@@ -5702,6 +5705,14 @@ const ContinuationState = struct {
                     const args = try vm.arguments(c.b, &a);
                     if (args.len != 1) return error.Arity;
                     self.value = args[0];
+                    self.returning = true;
+                    continue;
+                }
+                if (special == .quasiquote) {
+                    var a: [16]Ref = @splat(0);
+                    const args = try vm.arguments(c.b, &a);
+                    if (args.len != 1) return error.Arity;
+                    try self.push(.{ .kind = .quasiquote_step, .expression = args[0], .environment = self.environment, .cursor = 1 << 3 });
                     self.returning = true;
                     continue;
                 }
@@ -5754,9 +5765,62 @@ const ContinuationState = struct {
                     self.returning = true;
                     continue;
                 }
+                if (special == .letrec or special == .letrec_star) {
+                    var a: [16]Ref = @splat(0);
+                    const args = try vm.arguments(c.b, &a);
+                    if (args.len < 2) return error.Arity;
+                    var entries_storage: [16]Ref = @splat(0);
+                    const entries = try vm.arguments(args[0], &entries_storage);
+                    var names: [16]Ref = @splat(0);
+                    for (entries, 0..) |entry, i| {
+                        var fields: [2]Ref = @splat(0);
+                        const binding = try vm.arguments(entry, &fields);
+                        if (binding.len != 2 or vm.tagOf(binding[0]) != .symbol) return error.Syntax;
+                        for (names[0..i]) |name| if (name == binding[0]) return error.Syntax;
+                        names[i] = binding[0];
+                    }
+                    const local = try vm.pair(0, self.environment);
+                    for (names[0..entries.len]) |name| try vm.define(local, name, uninitialized_binding);
+                    if (entries.len == 0) {
+                        try self.sequence(vm, vm.heap[c.b].b, local);
+                        continue;
+                    }
+                    var first_fields: [2]Ref = @splat(0);
+                    const first = try vm.arguments(entries[0], &first_fields);
+                    try self.push(.{ .kind = .letrec_init, .expression = r, .environment = self.environment, .cursor = args[0], .procedure = local, .operator_done = special == .letrec_star });
+                    self.expression = first[1];
+                    self.environment = local;
+                    continue;
+                }
                 if (special == .let or special == .let_star) {
                     var a: [16]Ref = @splat(0);
                     const args = try vm.arguments(c.b, &a);
+                    if (special == .let and args.len >= 3 and vm.tagOf(args[0]) == .symbol) {
+                        var entries_storage: [16]Ref = @splat(0);
+                        const entries = try vm.arguments(args[1], &entries_storage);
+                        var names: [16]Ref = @splat(0);
+                        for (entries, 0..) |entry, i| {
+                            var fields: [2]Ref = @splat(0);
+                            const binding = try vm.arguments(entry, &fields);
+                            if (binding.len != 2 or vm.tagOf(binding[0]) != .symbol) return error.Syntax;
+                            for (names[0..i]) |name| if (name == binding[0]) return error.Syntax;
+                            names[i] = binding[0];
+                        }
+                        if (entries.len == 0) {
+                            const local = try vm.pair(0, self.environment);
+                            const body = vm.heap[vm.heap[c.b].b].b;
+                            const proc = try vm.closure(0, body, local);
+                            try vm.define(local, args[0], proc);
+                            const call_local = try vm.pair(0, local);
+                            try self.sequence(vm, body, call_local);
+                            continue;
+                        }
+                        var first_fields: [2]Ref = @splat(0);
+                        const first = try vm.arguments(entries[0], &first_fields);
+                        try self.push(.{ .kind = .let_init, .expression = r, .environment = self.environment, .cursor = args[1] });
+                        self.expression = first[1];
+                        continue;
+                    }
                     if (args.len < 2) return error.Arity;
                     const local = try vm.pair(0, self.environment);
                     if (args[0] == 0) {
@@ -5787,6 +5851,10 @@ const ContinuationState = struct {
                 .equal_pair, .list_build, .reverse_copy, .list_index, .list_check, .length_scan, .append_copy => try vm.tick(0),
                 .member_scan, .assoc_scan => if (!frame.operator_done or frame.procedure == 0) try vm.tick(0),
                 .map_step => if (!frame.operator_done) try vm.tick(0),
+                .quasiquote_step => {
+                    const sub = frame.cursor & 7;
+                    if (sub == 0 or sub == 1 or sub == 6) try vm.tick(0);
+                },
                 else => {},
             }
             if (frame.kind == .equal_pair) {
@@ -6152,11 +6220,59 @@ const ContinuationState = struct {
                 if (self.value == vm.no) {
                     try self.condClause(vm, vm.heap[clauses].b, env, original);
                 } else if (vm.heap[clause].b != 0) {
-                    try self.sequence(vm, vm.heap[clause].b, env);
+                    var fields: [16]Ref = @splat(0);
+                    const parts = try vm.arguments(clause, &fields);
+                    if (parts.len >= 2 and vm.tagOf(parts[1]) == .symbol and std.mem.eql(u8, vm.string(parts[1]), "=>") and vm.lookup(env, parts[1]) == 0) {
+                        if (parts.len != 3) return error.Syntax;
+                        var call_frame = Frame{ .kind = .call, .expression = original, .environment = env, .cursor = 0, .count = 1, .operator_done = false };
+                        call_frame.values[0] = self.value;
+                        try self.push(call_frame);
+                        self.expression = parts[2];
+                        self.environment = env;
+                        self.returning = false;
+                    } else {
+                        try self.sequence(vm, vm.heap[clause].b, env);
+                    }
                 }
                 continue;
             }
             if (frame.kind == .let_init) {
+                if (vm.tagOf(vm.heap[vm.heap[frame.expression].b].a) == .symbol) {
+                    if (frame.count == frame.values.len) return error.Arity;
+                    frame.values[frame.count] = self.value;
+                    frame.count += 1;
+                    frame.cursor = vm.heap[frame.cursor].b;
+                    if (frame.cursor != 0) {
+                        var next_fields: [2]Ref = @splat(0);
+                        const next = try vm.arguments(vm.heap[frame.cursor].a, &next_fields);
+                        if (next.len != 2 or vm.tagOf(next[0]) != .symbol) return error.Syntax;
+                        self.expression = next[1];
+                        self.environment = frame.environment;
+                        self.returning = false;
+                    } else {
+                        const rest = vm.heap[frame.expression].b;
+                        const loop_name = vm.heap[rest].a;
+                        const bindings_list = vm.heap[vm.heap[rest].b].a;
+                        const body = vm.heap[vm.heap[rest].b].b;
+                        var entries_storage: [16]Ref = @splat(0);
+                        const entries = try vm.arguments(bindings_list, &entries_storage);
+                        const local = try vm.pair(0, frame.environment);
+                        var params: Ref = 0;
+                        var i = entries.len;
+                        while (i > 0) {
+                            i -= 1;
+                            params = try vm.pair(vm.heap[entries[i]].a, params);
+                        }
+                        const proc = try vm.closure(params, body, local);
+                        try vm.define(local, loop_name, proc);
+                        const parsed = try vm.formals(params);
+                        const call_local = try vm.pair(0, local);
+                        try vm.bindFormals(call_local, parsed, frame.values[0..frame.count]);
+                        self.count -= 1;
+                        try self.sequence(vm, body, call_local);
+                    }
+                    continue;
+                }
                 const entry = vm.heap[frame.cursor].a;
                 var fields: [2]Ref = @splat(0);
                 const binding = try vm.arguments(entry, &fields);
@@ -6183,6 +6299,169 @@ const ContinuationState = struct {
                     const local = frame.procedure;
                     self.count -= 1;
                     try self.sequence(vm, body, local);
+                }
+                continue;
+            }
+            if (frame.kind == .letrec_init) {
+                const entry = vm.heap[frame.cursor].a;
+                var fields: [2]Ref = @splat(0);
+                const binding = try vm.arguments(entry, &fields);
+                if (binding.len != 2 or vm.tagOf(binding[0]) != .symbol) return error.Syntax;
+                if (frame.operator_done) {
+                    vm.heap[vm.lookup(frame.procedure, binding[0])].b = self.value;
+                } else {
+                    if (frame.count == frame.values.len) return error.Arity;
+                    frame.values[frame.count] = self.value;
+                    frame.count += 1;
+                }
+                frame.cursor = vm.heap[frame.cursor].b;
+                if (frame.cursor != 0) {
+                    var next_fields: [2]Ref = @splat(0);
+                    const next = try vm.arguments(vm.heap[frame.cursor].a, &next_fields);
+                    if (next.len != 2 or vm.tagOf(next[0]) != .symbol) return error.Syntax;
+                    self.expression = next[1];
+                    self.environment = frame.procedure;
+                    self.returning = false;
+                } else {
+                    const bindings_list = vm.heap[vm.heap[frame.expression].b].a;
+                    const body = vm.heap[vm.heap[frame.expression].b].b;
+                    const local = frame.procedure;
+                    if (!frame.operator_done) {
+                        var cursor = bindings_list;
+                        var i: usize = 0;
+                        while (cursor != 0) : ({
+                            cursor = vm.heap[cursor].b;
+                            i += 1;
+                        }) {
+                            const name = vm.heap[vm.heap[cursor].a].a;
+                            vm.heap[vm.lookup(local, name)].b = frame.values[i];
+                        }
+                    }
+                    self.count -= 1;
+                    try self.sequence(vm, body, local);
+                }
+                continue;
+            }
+            if (frame.kind == .quasiquote_step) {
+                const nesting = frame.cursor >> 3;
+                const sub = frame.cursor & 7;
+                if (sub == 0) {
+                    const template = frame.expression;
+                    if (vm.quasiquoteKind(template)) |kind| {
+                        var fields: [1]Ref = @splat(0);
+                        const qargs = try vm.arguments(vm.heap[template].b, &fields);
+                        if (qargs.len != 1) return error.Syntax;
+                        if (kind == .unquote and nesting == 1) {
+                            const env = frame.environment;
+                            self.count -= 1;
+                            self.expression = qargs[0];
+                            self.environment = env;
+                            self.returning = false;
+                            continue;
+                        }
+                        if (kind == .unquote_splicing and nesting == 1) return error.Syntax;
+                        const next_nesting: u16 = if (kind == .quasiquote) nesting + 1 else nesting - 1;
+                        if (next_nesting >= 8192) return error.Depth;
+                        frame.values[0] = vm.heap[template].a;
+                        frame.count = 1;
+                        frame.cursor = (nesting << 3) | 3;
+                        try self.push(.{ .kind = .quasiquote_step, .expression = qargs[0], .environment = frame.environment, .cursor = next_nesting << 3 });
+                        continue;
+                    }
+                    if (vm.tagOf(template) != .pair) {
+                        self.value = template;
+                        self.environment = frame.environment;
+                        self.count -= 1;
+                        continue;
+                    }
+                    frame.procedure = 0;
+                    frame.values[0] = template;
+                    frame.count = 1;
+                    frame.cursor = (nesting << 3) | 1;
+                    continue;
+                }
+                if (sub == 1) {
+                    const cur = frame.expression;
+                    if (vm.tagOf(cur) != .pair or (cur != frame.values[0] and vm.quasiquoteKind(cur) != null)) {
+                        if (cur == 0) {
+                            if (frame.procedure == 0) {
+                                self.value = 0;
+                                self.environment = frame.environment;
+                                self.count -= 1;
+                            } else {
+                                frame.kind = .reverse_copy;
+                                frame.values[0] = frame.procedure;
+                                frame.count = 1;
+                                frame.expression = 0;
+                                frame.procedure = 0;
+                                frame.cursor = 0;
+                            }
+                        } else {
+                            frame.cursor = (nesting << 3) | 4;
+                            try self.push(.{ .kind = .quasiquote_step, .expression = cur, .environment = frame.environment, .cursor = nesting << 3 });
+                        }
+                        continue;
+                    }
+                    const item = vm.heap[cur].a;
+                    frame.expression = vm.heap[cur].b;
+                    if (nesting == 1 and vm.quasiquoteKind(item) == .unquote_splicing) {
+                        var fields: [1]Ref = @splat(0);
+                        const sargs = try vm.arguments(vm.heap[item].b, &fields);
+                        if (sargs.len != 1) return error.Syntax;
+                        frame.cursor = (nesting << 3) | 2;
+                        self.expression = sargs[0];
+                        self.environment = frame.environment;
+                        self.returning = false;
+                    } else {
+                        frame.cursor = (nesting << 3) | 5;
+                        try self.push(.{ .kind = .quasiquote_step, .expression = item, .environment = frame.environment, .cursor = nesting << 3 });
+                    }
+                    continue;
+                }
+                if (sub == 2) {
+                    if (self.value == 0) {
+                        frame.cursor = (nesting << 3) | 1;
+                    } else {
+                        frame.values[1] = self.value;
+                        frame.count = 2;
+                        frame.cursor = (nesting << 3) | 6;
+                    }
+                    continue;
+                }
+                if (sub == 3) {
+                    const tail = try vm.pair(self.value, 0);
+                    self.value = try vm.pair(frame.values[0], tail);
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                if (sub == 4) {
+                    if (frame.procedure == 0) {
+                        self.environment = frame.environment;
+                        self.count -= 1;
+                    } else {
+                        frame.kind = .reverse_copy;
+                        frame.values[0] = frame.procedure;
+                        frame.count = 1;
+                        frame.expression = self.value;
+                        frame.procedure = 0;
+                        frame.cursor = 0;
+                    }
+                    continue;
+                }
+                if (sub == 5) {
+                    frame.procedure = try vm.pair(self.value, frame.procedure);
+                    frame.cursor = (nesting << 3) | 1;
+                    continue;
+                }
+                const s = frame.values[1];
+                if (s == 0) {
+                    frame.count = 1;
+                    frame.cursor = (nesting << 3) | 1;
+                } else {
+                    if (vm.tagOf(s) != .pair) return error.Type;
+                    frame.procedure = try vm.pair(vm.heap[s].a, frame.procedure);
+                    frame.values[1] = vm.heap[s].b;
                 }
                 continue;
             }
@@ -6359,7 +6638,7 @@ test "continuation prototype yields, roots frames, rejects unsupported and unwin
     vm.running = false;
     try vm.startBudget(20000);
     pos = 0;
-    const bad = try vm.read("(quasiquote (a b))", &pos, 0);
+    const bad = try vm.read("(set! x 1)", &pos, 0);
     var unsupported = ContinuationState{ .expression = bad, .environment = vm.global };
     try std.testing.expectError(error.CannotCompile, unsupported.run(&vm, &host, 100, true));
     try std.testing.expectEqual(@as(u8, 0), vm.ast_root_frame_count);
@@ -6659,6 +6938,57 @@ const ContinuationAdmission = struct {
         for (expressions[def_count..]) |expr| if (!self.expression(vm, expr, depth + 1)) return false;
         return true;
     }
+    inline fn quasiquote(self: *@This(), vm: *const Runtime, template: Ref, depth: usize) bool {
+        const Item = struct { node: Ref, nesting: u16 };
+        var work: [32]Item = undefined;
+        var sp: usize = 1;
+        work[0] = .{ .node = template, .nesting = 1 };
+        while (sp > 0) {
+            sp -= 1;
+            const current = work[sp];
+            if (self.nodes >= 4096) return false;
+            self.nodes += 1;
+            if (vm.quasiquoteKind(current.node)) |kind| {
+                var fields: [1]Ref = @splat(0);
+                const qargs = vm.arguments(vm.heap[current.node].b, &fields) catch return false;
+                if (qargs.len != 1) return false;
+                if (kind == .unquote and current.nesting == 1) {
+                    if (!self.expression(vm, qargs[0], depth + 1)) return false;
+                    continue;
+                }
+                if (kind == .unquote_splicing and current.nesting == 1) return false;
+                const next_nesting: u16 = if (kind == .quasiquote) current.nesting + 1 else current.nesting - 1;
+                if (next_nesting >= 8192 or sp == work.len) return false;
+                work[sp] = .{ .node = qargs[0], .nesting = next_nesting };
+                sp += 1;
+                continue;
+            }
+            if (vm.tagOf(current.node) != .pair) continue;
+            var cur = current.node;
+            while (vm.tagOf(cur) == .pair) {
+                if (self.nodes >= 4096) return false;
+                self.nodes += 1;
+                if (cur != current.node and vm.quasiquoteKind(cur) != null) break;
+                const elem = vm.heap[cur].a;
+                if (current.nesting == 1 and vm.quasiquoteKind(elem) == .unquote_splicing) {
+                    var fields: [1]Ref = @splat(0);
+                    const sargs = vm.arguments(vm.heap[elem].b, &fields) catch return false;
+                    if (sargs.len != 1 or !self.expression(vm, sargs[0], depth + 1)) return false;
+                } else if (vm.tagOf(elem) == .pair) {
+                    if (sp == work.len) return false;
+                    work[sp] = .{ .node = elem, .nesting = current.nesting };
+                    sp += 1;
+                }
+                cur = vm.heap[cur].b;
+            }
+            if (cur != 0 and vm.tagOf(cur) == .pair) {
+                if (sp == work.len) return false;
+                work[sp] = .{ .node = cur, .nesting = current.nesting };
+                sp += 1;
+            }
+        }
+        return true;
+    }
     fn expression(self: *@This(), vm: *const Runtime, expr: Ref, depth: usize) linksection(code_section) bool {
         if (depth >= 32 or self.nodes >= 4096) return false;
         self.nodes += 1;
@@ -6682,6 +7012,7 @@ const ContinuationAdmission = struct {
             const op = Runtime.opcode(vm.string(pair.a));
             if (op) |special| switch (special) {
                 .quote => return args.len == 1,
+                .quasiquote => return args.len == 1 and self.quasiquote(vm, args[0], depth),
                 .if_ => return args.len == 3 and self.expression(vm, args[0], depth + 1) and self.expression(vm, args[1], depth + 1) and self.expression(vm, args[2], depth + 1),
                 .begin, .and_, .or_ => return self.sequence(vm, pair.b, depth + 1, false),
                 .lambda => {
@@ -6701,12 +7032,34 @@ const ContinuationAdmission = struct {
                         if (is_else) {
                             if (i + 1 != args.len or parts.len == 1) return false;
                         } else if (!self.expression(vm, parts[0], depth + 1)) return false;
-                        if (parts.len > 1 and vm.tagOf(parts[1]) == .symbol and std.mem.eql(u8, vm.string(parts[1]), "=>") and !self.isLocal(parts[1]) and vm.lookup(vm.global, parts[1]) == 0) return false;
+                        if (parts.len > 1 and vm.tagOf(parts[1]) == .symbol and std.mem.eql(u8, vm.string(parts[1]), "=>") and !self.isLocal(parts[1]) and vm.lookup(vm.global, parts[1]) == 0) {
+                            if (is_else or parts.len != 3 or !self.expression(vm, parts[2], depth + 1)) return false;
+                            continue;
+                        }
                         for (parts[1..]) |body| if (!self.expression(vm, body, depth + 1)) return false;
                     }
                     return true;
                 },
                 .let => {
+                    if (args.len >= 3 and vm.tagOf(args[0]) == .symbol) {
+                        if (Runtime.opcode(vm.string(args[0])) != null) return false;
+                        var bindings_storage: [16]Ref = @splat(0);
+                        const bindings = vm.arguments(args[1], &bindings_storage) catch return false;
+                        const saved = self.local_count;
+                        defer self.local_count = saved;
+                        var names: [16]Ref = @splat(0);
+                        for (bindings, 0..) |entry, i| {
+                            var b: [2]Ref = @splat(0);
+                            const fields = vm.arguments(entry, &b) catch return false;
+                            if (fields.len != 2 or vm.tagOf(fields[0]) != .symbol) return false;
+                            for (names[0..i]) |name| if (name == fields[0]) return false;
+                            names[i] = fields[0];
+                            if (!self.expression(vm, fields[1], depth + 1)) return false;
+                        }
+                        if (!self.addLocal(args[0], true)) return false;
+                        for (names[0..bindings.len]) |name| if (!self.addLocal(name, false)) return false;
+                        return self.sequence(vm, vm.heap[vm.heap[pair.b].b].b, depth + 1, true);
+                    }
                     if (args.len < 2) return false;
                     var bindings_storage: [16]Ref = @splat(0);
                     const bindings = vm.arguments(args[0], &bindings_storage) catch return false;
@@ -6738,6 +7091,26 @@ const ContinuationAdmission = struct {
                         if (!self.expression(vm, fields[1], depth + 1)) return false;
                         if (!self.addLocal(fields[0], false)) return false;
                     }
+                    return self.sequence(vm, vm.heap[pair.b].b, depth + 1, true);
+                },
+                .letrec, .letrec_star => {
+                    if (args.len < 2) return false;
+                    var bindings_storage: [16]Ref = @splat(0);
+                    const bindings = vm.arguments(args[0], &bindings_storage) catch return false;
+                    const saved = self.local_count;
+                    defer self.local_count = saved;
+                    var names: [16]Ref = @splat(0);
+                    var inits: [16]Ref = @splat(0);
+                    for (bindings, 0..) |entry, i| {
+                        var b: [2]Ref = @splat(0);
+                        const fields = vm.arguments(entry, &b) catch return false;
+                        if (fields.len != 2 or vm.tagOf(fields[0]) != .symbol) return false;
+                        for (names[0..i]) |name| if (name == fields[0]) return false;
+                        names[i] = fields[0];
+                        inits[i] = fields[1];
+                    }
+                    for (names[0..bindings.len]) |name| if (!self.addLocal(name, false)) return false;
+                    for (inits[0..bindings.len]) |init_expr| if (!self.expression(vm, init_expr, depth + 1)) return false;
                     return self.sequence(vm, vm.heap[pair.b].b, depth + 1, true);
                 },
                 else => if (@backingInt(special) < @backingInt(Op.add)) return false,
@@ -6817,7 +7190,7 @@ test "continuation prototype conservative admission and fallback" {
     try std.testing.expect(!try Harness.admit(&vm, "(let ((+ (lambda (x y) 7))) (+ 1 2))"));
     _ = try vm.evaluate("(define (bad-shadow +) (+ 1 2))", &host, &out);
     try std.testing.expect(!try Harness.admit(&vm, "(bad-shadow 1)"));
-    try std.testing.expect(!try Harness.admit(&vm, "(cond ((+ 1 2) => (lambda (x) x)))"));
+    try std.testing.expect(!try Harness.admit(&vm, "(cond ((+ 1 2) => (lambda (x) (set! marker x) x)))"));
     try std.testing.expect(!try Harness.admit(&vm, "(unknown 1)"));
     _ = try vm.evaluate("(define (+ a b) (set! marker 33) a)", &host, &out);
     try std.testing.expect(!try Harness.admit(&vm, "(+ 1 2)"));
@@ -7242,6 +7615,75 @@ test "sliced member, assoc, expt, and string-append match synchronous evaluate a
         }
         try std.testing.expectEqual(@as(u8, 0), vm.ast_root_frame_count);
     }
+}
+
+test "sliced named let, letrec, cond =>, and quasiquote preserve roots across GC" {
+    var vm: Runtime = undefined;
+    vm.initInPlace();
+    var host = TestHost{};
+    var out: [256]u8 = undefined;
+    _ = try vm.evaluate("(define side 0) (define (bump x) (set! side (+ side x)) x)", &host, &out);
+    const examples = [_]struct { source: []const u8, expected: []const u8 }{
+        .{ .source = "(let loop ((n 20) (acc 0)) (if (= n 0) acc (loop (- n 1) (+ acc n))))", .expected = "210" },
+        .{ .source = "(let loop () 42)", .expected = "42" },
+        .{ .source = "(letrec ((even-p (lambda (n) (if (= n 0) #t (odd-p (- n 1))))) (odd-p (lambda (n) (if (= n 0) #f (even-p (- n 1)))))) (list (even-p 16) (odd-p 16)))", .expected = "(#t #f)" },
+        .{ .source = "(letrec* ((a 2) (b (+ a 3)) (f (lambda (x) (* x b)))) (f a))", .expected = "10" },
+        .{ .source = "(letrec () 7)", .expected = "7" },
+        .{ .source = "(cond ((assq 'b '((a 1) (b 20))) => cadr) (else 0))", .expected = "20" },
+        .{ .source = "(cond (#f => car) ((+ 3 4) => (lambda (v) (* v v))) (else 0))", .expected = "49" },
+        .{ .source = "`(a ,(+ 1 2) ,@(list 3 4) b)", .expected = "(a 3 3 4 b)" },
+        .{ .source = "`(a ,@'() . ,(+ 5 6))", .expected = "(a . 11)" },
+        .{ .source = "`(a `(b ,(+ 1 2) ,(list ,(+ 3 4) 'c) d) e)", .expected = "(a (quasiquote (b (unquote (+ 1 2)) (unquote (list 7 (quote c))) d)) e)" },
+        .{ .source = "`(,@(list 1 2) ,@(list 3 4))", .expected = "(1 2 3 4)" },
+    };
+    for (examples) |example| {
+        try std.testing.expectEqualStrings(example.expected, try vm.evaluate(example.source, &host, &out));
+        var lease = SlicedContinuation{};
+        try std.testing.expect(try lease.begin(&vm, example.source));
+        while (true) {
+            if (try lease.poll(&host, 1, 17, &out)) |actual| {
+                try std.testing.expectEqualStrings(example.expected, actual);
+                break;
+            }
+            vm.collect();
+        }
+        try std.testing.expectEqual(@as(u8, 0), vm.ast_root_frame_count);
+    }
+
+    // Named let tail recursion must run in O(1) frames even past depth_limit.
+    var deep_loop = SlicedContinuation{};
+    try std.testing.expect(try deep_loop.begin(&vm, "(let loop ((n 120) (acc 0)) (if (= n 0) acc (loop (- n 1) (+ acc 1))))"));
+    while (true) {
+        if (try deep_loop.poll(&host, 7, 17, &out)) |actual| {
+            try std.testing.expectEqualStrings("120", actual);
+            break;
+        }
+        vm.collect();
+    }
+    try std.testing.expect(deep_loop.lease.state.peak_frames < 8);
+
+    // Uninitialized letrec reference returns error.Unbound matching synchronous evaluate.
+    try std.testing.expectError(error.Unbound, vm.evaluate("(letrec ((a b) (b 1)) a)", &host, &out));
+    var uninit = SlicedContinuation{};
+    try std.testing.expect(try uninit.begin(&vm, "(letrec ((a b) (b 1)) a)"));
+    while (true) {
+        const res = uninit.poll(&host, 1, 17, &out) catch |err| {
+            try std.testing.expectEqual(error.Unbound, err);
+            break;
+        };
+        if (res != null) return error.TestUnexpectedResult;
+        vm.collect();
+    }
+
+    // Reject impure special-form bodies and builtin-shadowing named let.
+    var rejected = SlicedContinuation{};
+    try std.testing.expect(!try rejected.begin(&vm, "(let + ((n 1)) n)"));
+    try std.testing.expect(!try rejected.begin(&vm, "(let loop ((n (bump 1))) n)"));
+    try std.testing.expect(!try rejected.begin(&vm, "(letrec ((f (lambda (x) (bump x)))) (f 1))"));
+    try std.testing.expect(!try rejected.begin(&vm, "(cond (1 => bump))"));
+    try std.testing.expect(!try rejected.begin(&vm, "`(a ,(bump 1))"));
+    try std.testing.expect(!try rejected.begin(&vm, "`(a ,@(list (bump 1)))"));
+    try std.testing.expectEqualStrings("0", try vm.evaluate("side", &host, &out));
 }
 
 test "sliced list, reverse, assoc, indexing, and list? preserve roots across collection" {
