@@ -8,7 +8,24 @@ const nfst = @import("nfst_reader.zig");
 
 pub const Error = pages.Error || error{ Corrupt, InvalidKey };
 pub const Progress = enum { pending, need_page, complete, cancelled };
-const Phase = enum { header, node_len, edge, node_fields, child_table, children, child_edge_len, child_first, cand_count, cand_entry, cand_text, complete, cancelled, failed };
+// Sparse discriminants prevent LLVM from lowering consume()'s phase dispatch
+// into a hoisted RV32 jump table that breaks static call-graph closure.
+const Phase = enum(u16) {
+    header = 0,
+    node_len = 5,
+    edge = 19,
+    node_fields = 53,
+    child_table = 131,
+    children = 307,
+    child_edge_len = 673,
+    child_first = 1409,
+    cand_count = 2897,
+    cand_entry = 5881,
+    cand_text = 11887,
+    complete = 23909,
+    cancelled = 48017,
+    failed = 65521,
+};
 
 pub const Lookup = struct {
     coordinator: *pages.Coordinator,
@@ -39,13 +56,41 @@ pub const Lookup = struct {
     candidate_entry: u32 = 0,
     result: nfst.Candidates = .{},
 
-    pub fn begin(coordinator: *pages.Coordinator, key: []const u8) linksection(ime_code) Error!Lookup {
+    pub inline fn beginInPlace(self: *Lookup, coordinator: *pages.Coordinator, key: []const u8) Error!void {
         if (key.len == 0 or key.len > nfst.max_key_bytes or !std.unicode.utf8ValidateSlice(key)) return error.InvalidKey;
         if (coordinator.pin == 0) return error.NotReady;
         if (coordinator.state == .failed) return error.Io;
         if (coordinator.state != .idle and coordinator.state != .ready) return error.Busy;
-        var self = Lookup{ .coordinator = coordinator, .key_len = key.len };
+        self.coordinator = coordinator;
+        self.phase = .header;
+        self.pending = null;
         @memcpy(self.key[0..key.len], key);
+        self.key_len = key.len;
+        self.key_pos = 0;
+        self.pos = 0;
+        self.trie = 0;
+        self.trie_len = 0;
+        self.cand = 0;
+        self.cand_len = 0;
+        self.arena = 0;
+        self.arena_len = 0;
+        self.node = 0;
+        self.edge_len = 0;
+        self.children_at = 0;
+        self.child_count = 0;
+        self.child_index = 0;
+        self.child = 0;
+        self.candidate_offset = 0;
+        self.candidate_count = 0;
+        self.candidate_index = 0;
+        self.candidate_entry = 0;
+        self.result.count = 0;
+        self.result.truncated = false;
+    }
+    pub fn begin(coordinator: *pages.Coordinator, key: []const u8) linksection(ime_code) Error!Lookup {
+        // SAFETY: beginInPlace initializes all fields read before subsequent writes.
+        var self: Lookup = undefined;
+        try self.beginInPlace(coordinator, key);
         return self;
     }
     fn fits(offset: u64, n: u64, limit: u64) linksection(ime_code) bool {
@@ -82,9 +127,12 @@ pub const Lookup = struct {
         self.result.count = 0;
         self.phase = .cancelled;
     }
-    pub fn candidates(self: *const Lookup) linksection(ime_code) Error!nfst.Candidates {
+    pub inline fn candidatesPtr(self: *const Lookup) Error!*const nfst.Candidates {
         if (self.phase != .complete) return error.NotReady;
-        return self.result;
+        return &self.result;
+    }
+    pub fn candidates(self: *const Lookup) linksection(ime_code) Error!nfst.Candidates {
+        return (try self.candidatesPtr()).*;
     }
     fn consume(self: *Lookup) linksection(ime_code) Error!void {
         switch (self.phase) {

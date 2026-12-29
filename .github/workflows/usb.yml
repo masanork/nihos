@@ -192,8 +192,13 @@ jobs:
           dir=build/native-device-network-devices-camera-sqld-ime-paged
           grep -Fx 'pub const ime_paged = true;' "$dir/native_options.zig"
           python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); assert {"xy.async_ime_session.Runtime.pollPort", "storage.async_nfst.Lookup.get"}.issubset(a["xy_scheme"]["functions"]); assert a["heap"]["bytes"] >= 49152' "$dir/image-audit.json"
+          python3 tools/check-native-call-stack.py "$dir/nihos-native.elf" "$dir/call-stack-ime-poll.json" \
+            --objdump riscv32-esp-elf-objdump \
+            --root xy.async_ime_session.Runtime.pollPort \
+            --derive-frames --resolve-jump-tables
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["roots"][0]; assert not r["unresolved_transfers"], r["unresolved_transfers"]; assert not r["recursive_functions"], r["recursive_functions"]; assert r["known_frames_on_largest_structural_chain_bytes"] <= 2048, r["known_frames_on_largest_structural_chain_bytes"]' "$dir/call-stack-ime-poll.json"
           mkdir -p build/usb-ci/ime-paged
-          cp "$dir/image-audit.json" "$dir/native_options.zig" build/usb-ci/ime-paged/
+          cp "$dir/image-audit.json" "$dir/native_options.zig" "$dir/call-stack-ime-poll.json" build/usb-ci/ime-paged/
 
       - name: Compile experimental TCP image and audit reservations
         run: |

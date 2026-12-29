@@ -19,7 +19,7 @@ pub const Session = struct {
     document_cursor: u32 = 0,
 
     pub fn start(self: *Session, state: *ime.State, doc: anytype, adapter: *async_conversion.Adapter) linksection(ime_code) !void {
-        if (self.phase != .idle or adapter.lookup_state != null) return error.Busy;
+        if (self.phase != .idle or adapter.lookup_active) return error.Busy;
         if (!try state.prepareAsync(doc)) return error.NotReady;
         self.length = state.length;
         @memcpy(self.reading[0..self.length], state.reading[0..self.length]);
@@ -38,7 +38,7 @@ pub const Session = struct {
         if (self.phase == .idle) return;
         self.cursor.cancel(&state.engine);
         try adapter.cancel();
-        self.phase = if (adapter.lookup_state == null) .idle else .draining;
+        self.phase = if (!adapter.lookup_active) .idle else .draining;
     }
     pub fn request(self: *const Session, adapter: *const async_conversion.Adapter) linksection(ime_code) ?pages.Request {
         if (self.phase != .lookup and self.phase != .draining) return null;
@@ -47,7 +47,7 @@ pub const Session = struct {
     pub fn supply(self: *Session, adapter: *async_conversion.Adapter, req: pages.Request, data: ?[]const u8) linksection(ime_code) !void {
         if (self.phase != .lookup and self.phase != .draining) return error.Denied;
         try adapter.supply(req, data);
-        if (self.phase == .draining and adapter.lookup_state == null) self.phase = .idle;
+        if (self.phase == .draining and !adapter.lookup_active) self.phase = .idle;
     }
     pub fn step(self: *Session, state: *ime.State, doc: anytype, adapter: *async_conversion.Adapter, budget: usize) linksection(ime_code) !Progress {
         if (self.phase == .idle) return .idle;
@@ -56,7 +56,7 @@ pub const Session = struct {
             // Input may already have reused the engine for a new conversion.
             self.cursor.abandon();
             try adapter.cancel();
-            self.phase = if (adapter.lookup_state == null) .idle else .draining;
+            self.phase = if (!adapter.lookup_active) .idle else .draining;
             return error.StaleInput;
         }
         switch (self.phase) {
@@ -93,7 +93,7 @@ pub const Session = struct {
                     return .pending;
                 },
                 .cancelled => {
-                    self.phase = if (adapter.lookup_state == null) .idle else .draining;
+                    self.phase = if (!adapter.lookup_active) .idle else .draining;
                     return if (self.phase == .idle) .idle else .draining;
                 },
             },
