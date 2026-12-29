@@ -37,6 +37,7 @@ inline fn continuationPrimitiveAllowed(op: Op) bool {
         .add,
         .sub,
         .mul,
+        .divide,
         .equal,
         .less,
         .greater,
@@ -45,19 +46,65 @@ inline fn continuationPrimitiveAllowed(op: Op) bool {
         .quotient_proc,
         .remainder_proc,
         .modulo_proc,
+        .floor_quotient_proc,
+        .floor_remainder_proc,
+        .truncate_quotient_proc,
+        .truncate_remainder_proc,
+        .gcd_proc,
+        .lcm_proc,
+        .numerator_proc,
+        .denominator_proc,
+        .square_proc,
+        .min_proc,
+        .max_proc,
+        .abs_proc,
+        .floor_proc,
+        .ceiling_proc,
+        .truncate_proc,
+        .round_proc,
+        .zeroq,
+        .positiveq,
+        .negativeq,
+        .oddq,
         .evenq,
+        .exact_integerq,
+        .numberq,
+        .complexq,
+        .realq,
+        .rationalq,
+        .integerq,
+        .exactq,
+        .inexactq,
+        .inexact_proc,
+        .exact_proc,
+        .finiteq,
+        .infiniteq,
+        .nanq,
         .cons,
         .car,
         .cdr,
+        .list,
         .nullq,
         .pairq,
+        .listq,
         .not,
+        .symbolq,
+        .stringq,
+        .booleanq,
+        .procedureq,
+        .string_length_proc,
+        .string_equal_proc,
         .eq_proc,
         .eqv_proc,
         .memq_proc,
         .memv_proc,
+        .assq_proc,
+        .assv_proc,
+        .list_ref_proc,
+        .list_tail_proc,
         .append_proc,
         .length_proc,
+        .reverse_proc,
         .cadr_proc,
         .caar_proc,
         .cdar_proc,
@@ -5516,7 +5563,7 @@ const ContinuationState = struct {
     // while control is yielded to the caller.
     const capacity = 95;
     const Frame = struct {
-        kind: enum { branch, call, sequence, cond_test, let_init, member_scan, append_copy, length_scan },
+        kind: enum { branch, call, sequence, logic_test, cond_test, let_init, member_scan, assoc_scan, append_copy, length_scan, list_build, reverse_copy, list_index, list_check },
         expression: Ref,
         environment: Ref,
         cursor: Ref = 0,
@@ -5663,11 +5710,23 @@ const ContinuationState = struct {
                     try self.sequence(vm, c.b, self.environment);
                     continue;
                 }
+                if (special == .and_ or special == .or_) {
+                    if (c.b == 0) {
+                        self.value = if (special == .and_) vm.yes else vm.no;
+                        self.returning = true;
+                        continue;
+                    }
+                    if (vm.tagOf(c.b) != .pair) return error.Syntax;
+                    const first = vm.heap[c.b];
+                    if (first.b != 0) try self.push(.{ .kind = .logic_test, .expression = r, .environment = self.environment, .cursor = first.b, .operator_done = special == .and_ });
+                    self.expression = first.a;
+                    continue;
+                }
                 if (special == .cond) {
                     try self.condClause(vm, c.b, self.environment, r);
                     continue;
                 }
-                if (special == .let) {
+                if (special == .let or special == .let_star) {
                     var a: [16]Ref = @splat(0);
                     const args = try vm.arguments(c.b, &a);
                     if (args.len < 2) return error.Arity;
@@ -5681,7 +5740,7 @@ const ContinuationState = struct {
                     var bindings: [2]Ref = @splat(0);
                     const pair = try vm.arguments(entry, &bindings);
                     if (pair.len != 2 or vm.tagOf(pair[0]) != .symbol) return error.Syntax;
-                    try self.push(.{ .kind = .let_init, .expression = r, .environment = self.environment, .cursor = args[0], .procedure = local });
+                    try self.push(.{ .kind = .let_init, .expression = r, .environment = self.environment, .cursor = args[0], .procedure = local, .operator_done = special == .let_star });
                     self.expression = pair[1];
                     continue;
                 }
@@ -5696,6 +5755,89 @@ const ContinuationState = struct {
                 return true;
             }
             const frame = &self.frames[self.count - 1];
+            if (frame.kind == .list_build) {
+                const next = try vm.pair(frame.values[frame.count - 1], frame.expression);
+                frame.expression = next;
+                frame.count -= 1;
+                if (frame.count == 0) {
+                    self.value = frame.expression;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                }
+                continue;
+            }
+            if (frame.kind == .reverse_copy) {
+                const cursor = frame.values[0];
+                if (cursor == 0) {
+                    self.value = frame.expression;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                if (vm.tagOf(cursor) != .pair) return error.Type;
+                if (frame.cursor >= cells) return error.Depth;
+                frame.expression = try vm.pair(vm.heap[cursor].a, frame.expression);
+                frame.values[0] = vm.heap[cursor].b;
+                frame.cursor += 1;
+                continue;
+            }
+            if (frame.kind == .list_index) {
+                const cursor = frame.values[0];
+                if (frame.cursor == 0) {
+                    if (frame.operator_done) {
+                        self.value = cursor;
+                    } else {
+                        if (vm.tagOf(cursor) != .pair) return error.Type;
+                        self.value = vm.heap[cursor].a;
+                    }
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                if (vm.tagOf(cursor) != .pair) return error.Type;
+                frame.values[0] = vm.heap[cursor].b;
+                frame.cursor -= 1;
+                continue;
+            }
+            if (frame.kind == .list_check) {
+                var fast = frame.values[1];
+                if (fast == 0) {
+                    self.value = vm.yes;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                if (vm.tagOf(fast) != .pair) {
+                    self.value = vm.no;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                fast = vm.heap[fast].b;
+                if (fast == 0) {
+                    self.value = vm.yes;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                if (vm.tagOf(fast) != .pair) {
+                    self.value = vm.no;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                fast = vm.heap[fast].b;
+                const slow = vm.heap[frame.values[0]].b;
+                if (fast == slow) {
+                    self.value = vm.no;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                frame.values[0] = slow;
+                frame.values[1] = fast;
+                continue;
+            }
             if (frame.kind == .length_scan) {
                 const cursor = frame.values[0];
                 if (cursor == 0) {
@@ -5756,6 +5898,28 @@ const ContinuationState = struct {
                 frame.cursor += 1;
                 continue;
             }
+            if (frame.kind == .assoc_scan) {
+                const cursor = frame.values[1];
+                if (cursor == 0) {
+                    self.value = vm.no;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                if (vm.tagOf(cursor) != .pair) return error.Type;
+                if (frame.cursor >= cells) return error.Depth;
+                const entry = vm.heap[cursor].a;
+                if (vm.tagOf(entry) != .pair) return error.Type;
+                if (try vm.equivalent(frame.values[0], vm.heap[entry].a)) {
+                    self.value = entry;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
+                frame.values[1] = vm.heap[cursor].b;
+                frame.cursor += 1;
+                continue;
+            }
             if (frame.kind == .branch) {
                 var a: [16]Ref = @splat(0);
                 const args = try vm.arguments(vm.heap[frame.expression].b, &a);
@@ -5766,6 +5930,20 @@ const ContinuationState = struct {
                 continue;
             }
             if (frame.kind == .sequence) {
+                if (vm.tagOf(frame.cursor) != .pair) return error.Syntax;
+                const next = vm.heap[frame.cursor];
+                self.expression = next.a;
+                self.environment = frame.environment;
+                if (next.b == 0) self.count -= 1 else frame.cursor = next.b;
+                self.returning = false;
+                continue;
+            }
+            if (frame.kind == .logic_test) {
+                if ((self.value == vm.no) == frame.operator_done) {
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                    continue;
+                }
                 if (vm.tagOf(frame.cursor) != .pair) return error.Syntax;
                 const next = vm.heap[frame.cursor];
                 self.expression = next.a;
@@ -5792,8 +5970,13 @@ const ContinuationState = struct {
                 var fields: [2]Ref = @splat(0);
                 const binding = try vm.arguments(entry, &fields);
                 if (binding.len != 2 or vm.tagOf(binding[0]) != .symbol) return error.Syntax;
-                var old = vm.heap[frame.procedure].a;
-                while (old != 0) : (old = vm.heap[old].b) if (vm.heap[vm.heap[old].a].a == binding[0]) return error.Syntax;
+                if (frame.operator_done) {
+                    // A fresh frame per let* binding preserves earlier shadowed bindings.
+                    frame.procedure = try vm.pair(0, frame.procedure);
+                } else {
+                    var old = vm.heap[frame.procedure].a;
+                    while (old != 0) : (old = vm.heap[old].b) if (vm.heap[vm.heap[old].a].a == binding[0]) return error.Syntax;
+                }
                 try vm.define(frame.procedure, binding[0], self.value);
                 frame.cursor = vm.heap[frame.cursor].b;
                 if (frame.cursor != 0) {
@@ -5802,7 +5985,7 @@ const ContinuationState = struct {
                     const next = try vm.arguments(vm.heap[frame.cursor].a, &next_fields);
                     if (next.len != 2 or vm.tagOf(next[0]) != .symbol) return error.Syntax;
                     self.expression = next[1];
-                    self.environment = frame.environment;
+                    self.environment = if (frame.operator_done) frame.procedure else frame.environment;
                     self.returning = false;
                 } else {
                     const body = vm.heap[vm.heap[frame.expression].b].b;
@@ -5845,6 +6028,47 @@ const ContinuationState = struct {
             if (!isImmediateOp(procedure)) return error.Type;
             const op = toImmediateOp(procedure);
             if (!continuationPrimitiveAllowed(op)) return error.CannotCompile;
+            if (op == .list) {
+                if (frame.count == 0) {
+                    self.value = 0;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                } else {
+                    frame.kind = .list_build;
+                    frame.expression = 0;
+                    frame.procedure = 0;
+                }
+                continue;
+            }
+            if (op == .reverse_proc) {
+                if (frame.count != 1) return error.Arity;
+                frame.kind = .reverse_copy;
+                frame.expression = 0;
+                frame.procedure = 0;
+                frame.cursor = 0;
+                continue;
+            }
+            if (op == .list_ref_proc or op == .list_tail_proc) {
+                if (frame.count != 2) return error.Arity;
+                const offset = try vm.integer(frame.values[1]);
+                if (offset < 0) return error.Type;
+                frame.kind = .list_index;
+                frame.count = 1;
+                frame.expression = 0;
+                frame.procedure = 0;
+                frame.operator_done = op == .list_tail_proc;
+                frame.cursor = @intCast(@min(offset, std.math.maxInt(u16)));
+                continue;
+            }
+            if (op == .listq) {
+                if (frame.count != 1) return error.Arity;
+                frame.kind = .list_check;
+                frame.values[1] = frame.values[0];
+                frame.count = 2;
+                frame.expression = 0;
+                frame.procedure = 0;
+                continue;
+            }
             if (op == .length_proc) {
                 if (frame.count != 1) return error.Arity;
                 frame.kind = .length_scan;
@@ -5867,6 +6091,12 @@ const ContinuationState = struct {
             if (op == .memq_proc or op == .memv_proc) {
                 if (frame.count != 2) return error.Arity;
                 frame.kind = .member_scan;
+                frame.cursor = 0;
+                continue;
+            }
+            if (op == .assq_proc or op == .assv_proc) {
+                if (frame.count != 2) return error.Arity;
+                frame.kind = .assoc_scan;
                 frame.cursor = 0;
                 continue;
             }
@@ -5902,7 +6132,7 @@ test "continuation prototype yields, roots frames, rejects unsupported and unwin
     vm.running = false;
     try vm.startBudget(20000);
     pos = 0;
-    const bad = try vm.read("(and #t #t)", &pos, 0);
+    const bad = try vm.read("(quasiquote (a b))", &pos, 0);
     var unsupported = ContinuationState{ .expression = bad, .environment = vm.global };
     try std.testing.expectError(error.CannotCompile, unsupported.run(&vm, &host, 100, true));
     try std.testing.expectEqual(@as(u8, 0), vm.ast_root_frame_count);
@@ -6105,7 +6335,7 @@ const ContinuationAdmission = struct {
         if (op) |special| switch (special) {
             .quote => return args.len == 1,
             .if_ => return args.len == 3 and self.expression(vm, args[0], depth + 1) and self.expression(vm, args[1], depth + 1) and self.expression(vm, args[2], depth + 1),
-            .begin => return self.sequence(vm, pair.b, depth + 1),
+            .begin, .and_, .or_ => return self.sequence(vm, pair.b, depth + 1),
             .cond => {
                 for (args, 0..) |clause, i| {
                     var fields: [16]Ref = @splat(0);
@@ -6137,6 +6367,22 @@ const ContinuationAdmission = struct {
                     if (!self.expression(vm, fields[1], depth + 1)) return false;
                 }
                 for (names[0..bindings.len]) |name| if (!self.addLocal(name)) return false;
+                for (args[1..]) |body| if (!self.expression(vm, body, depth + 1)) return false;
+                return true;
+            },
+            .let_star => {
+                if (args.len < 2) return false;
+                var bindings_storage: [16]Ref = @splat(0);
+                const bindings = vm.arguments(args[0], &bindings_storage) catch return false;
+                const saved = self.local_count;
+                defer self.local_count = saved;
+                for (bindings) |entry| {
+                    var b: [2]Ref = @splat(0);
+                    const fields = vm.arguments(entry, &b) catch return false;
+                    if (fields.len != 2 or vm.tagOf(fields[0]) != .symbol) return false;
+                    if (!self.expression(vm, fields[1], depth + 1)) return false;
+                    if (!self.isLocal(fields[0]) and !self.addLocal(fields[0])) return false;
+                }
                 for (args[1..]) |body| if (!self.expression(vm, body, depth + 1)) return false;
                 return true;
             },
@@ -6400,8 +6646,192 @@ test "continuation admits bounded pair selectors and equivalence safely" {
     try std.testing.expectEqualStrings("#t", try vm.evaluate("(eq? 1 2)", &host, &out));
     try std.testing.expectEqualStrings("1", try vm.evaluate("side", &host, &out));
     var unbounded = SlicedContinuation{};
-    try std.testing.expect(!try unbounded.begin(&vm, "(reverse '(1 2))"));
+    try std.testing.expect(!try unbounded.begin(&vm, "(equal? '(1 2) '(1 2))"));
     try std.testing.expect(!try unbounded.begin(&vm, "(member 'a '(a))"));
+}
+
+test "sliced list, reverse, assoc, indexing, and list? preserve roots across collection" {
+    var vm: Runtime = undefined;
+    vm.initInPlace();
+    var host = TestHost{};
+    var out: [256]u8 = undefined;
+    const examples = [_]struct { source: []const u8, expected: []const u8 }{
+        .{ .source = "(list)", .expected = "()" },
+        .{ .source = "(list 1 'a (cons 2 3))", .expected = "(1 a (2 . 3))" },
+        .{ .source = "(reverse '())", .expected = "()" },
+        .{ .source = "(reverse '(1 2 3 4))", .expected = "(4 3 2 1)" },
+        .{ .source = "(reverse (list (cons 1 2) (cons 3 4)))", .expected = "((3 . 4) (1 . 2))" },
+        .{ .source = "(assq 'b '((a 1) (b 2) (c 3)))", .expected = "(b 2)" },
+        .{ .source = "(assv 2 '((1 a) (2 b) (3 c)))", .expected = "(2 b)" },
+        .{ .source = "(assq 'z '((a 1) (b 2)))", .expected = "#f" },
+        .{ .source = "(assq 'a '())", .expected = "#f" },
+        .{ .source = "(list-ref '(a b c d) 2)", .expected = "c" },
+        .{ .source = "(list-tail '(a b c d) 2)", .expected = "(c d)" },
+        .{ .source = "(list-tail '(a b) 2)", .expected = "()" },
+        .{ .source = "(list-tail 'a 0)", .expected = "a" },
+        .{ .source = "(list? '())", .expected = "#t" },
+        .{ .source = "(list? '(1 2 3))", .expected = "#t" },
+        .{ .source = "(list? '(1 . 2))", .expected = "#f" },
+        .{ .source = "(list? 42)", .expected = "#f" },
+    };
+    for (examples) |example| {
+        try std.testing.expectEqualStrings(example.expected, try vm.evaluate(example.source, &host, &out));
+        var lease = SlicedContinuation{};
+        try std.testing.expect(try lease.begin(&vm, example.source));
+        while (true) {
+            if (try lease.poll(&host, 1, 17, &out)) |actual| {
+                try std.testing.expectEqualStrings(example.expected, actual);
+                break;
+            }
+            vm.collect();
+        }
+        try std.testing.expectEqual(@as(u8, 0), vm.ast_root_frame_count);
+    }
+
+    const long_rev = "(car (reverse '(" ++ repeat("a ", 80) ++ "z)))";
+    var rev_lease = SlicedContinuation{};
+    try std.testing.expect(try rev_lease.begin(&vm, long_rev));
+    var rev_yields: usize = 0;
+    while (true) {
+        if (try rev_lease.poll(&host, 1, 17, &out)) |actual| {
+            try std.testing.expectEqualStrings("z", actual);
+            break;
+        }
+        if (rev_lease.lease.state.count > 0 and rev_lease.lease.state.frames[rev_lease.lease.state.count - 1].kind == .reverse_copy) rev_yields += 1;
+        vm.collect();
+    }
+    try std.testing.expect(rev_yields >= 80);
+
+    const long_assoc = "(assq 'target '(" ++ repeat("(other 0) ", 80) ++ "(target 99)))";
+    var assoc_lease = SlicedContinuation{};
+    try std.testing.expect(try assoc_lease.begin(&vm, long_assoc));
+    var assoc_yields: usize = 0;
+    while (true) {
+        if (try assoc_lease.poll(&host, 1, 17, &out)) |actual| {
+            try std.testing.expectEqualStrings("(target 99)", actual);
+            break;
+        }
+        if (assoc_lease.lease.state.count > 0 and assoc_lease.lease.state.frames[assoc_lease.lease.state.count - 1].kind == .assoc_scan) assoc_yields += 1;
+        vm.collect();
+    }
+    try std.testing.expect(assoc_yields >= 80);
+
+    const long_ref = "(list-ref '(" ++ repeat("x ", 80) ++ "end) 80)";
+    var ref_lease = SlicedContinuation{};
+    try std.testing.expect(try ref_lease.begin(&vm, long_ref));
+    var ref_yields: usize = 0;
+    while (true) {
+        if (try ref_lease.poll(&host, 1, 17, &out)) |actual| {
+            try std.testing.expectEqualStrings("end", actual);
+            break;
+        }
+        if (ref_lease.lease.state.count > 0 and ref_lease.lease.state.frames[ref_lease.lease.state.count - 1].kind == .list_index) ref_yields += 1;
+        vm.collect();
+    }
+    try std.testing.expect(ref_yields >= 80);
+
+    for ([_]struct { source: []const u8, err: Error }{
+        .{ .source = "(reverse '(a . b))", .err = error.Type },
+        .{ .source = "(reverse)", .err = error.Arity },
+        .{ .source = "(assq 'a '(b))", .err = error.Type },
+        .{ .source = "(assv 'z '((a 1) . b))", .err = error.Type },
+        .{ .source = "(list-ref '(a b) -1)", .err = error.Type },
+        .{ .source = "(list-ref '(a b) 2)", .err = error.Type },
+        .{ .source = "(list-tail '(a b) 3)", .err = error.Type },
+        .{ .source = "(list?)", .err = error.Arity },
+    }) |bad| {
+        var lease = SlicedContinuation{};
+        try std.testing.expect(try lease.begin(&vm, bad.source));
+        while (true) {
+            const result = lease.poll(&host, 1, 17, &out) catch |err| {
+                try std.testing.expectEqual(bad.err, err);
+                break;
+            };
+            if (result != null) return error.TestUnexpectedResult;
+            vm.collect();
+        }
+        try std.testing.expect(!vm.running);
+    }
+
+    _ = try vm.evaluate("(define cycle (cons 'a '())) (set-cdr! cycle cycle)", &host, &out);
+    var cycle_listq = SlicedContinuation{};
+    try std.testing.expect(try cycle_listq.begin(&vm, "(list? cycle)"));
+    while (true) {
+        if (try cycle_listq.poll(&host, 1, 17, &out)) |actual| {
+            try std.testing.expectEqualStrings("#f", actual);
+            break;
+        }
+        vm.collect();
+    }
+    var cycle_rev = SlicedContinuation{};
+    try std.testing.expectError(error.HeapFull, vm.evaluate("(reverse cycle)", &host, &out));
+    try std.testing.expect(try cycle_rev.begin(&vm, "(reverse cycle)"));
+    while (true) {
+        const result = cycle_rev.poll(&host, 64, 17, &out) catch |err| {
+            try std.testing.expectEqual(error.HeapFull, err);
+            break;
+        };
+        if (result != null) return error.TestUnexpectedResult;
+    }
+    _ = try vm.evaluate("(define acycle (cons (cons 'k 1) '())) (set-cdr! acycle acycle)", &host, &out);
+    var cycle_assoc = SlicedContinuation{};
+    try std.testing.expect(try cycle_assoc.begin(&vm, "(assq 'z acycle)"));
+    while (true) {
+        const result = cycle_assoc.poll(&host, 64, 17, &out) catch |err| {
+            try std.testing.expectEqual(error.Depth, err);
+            break;
+        };
+        if (result != null) return error.TestUnexpectedResult;
+    }
+    var shadow = SlicedContinuation{};
+    try std.testing.expect(!try shadow.begin(&vm, "(let ((list (lambda (x) 42))) (list 1))"));
+    try std.testing.expect(!try shadow.begin(&vm, "(let ((reverse (lambda (x) 42))) (reverse 1))"));
+    try std.testing.expect(!try shadow.begin(&vm, "(let ((assq (lambda (a b) 42))) (assq 1 2))"));
+}
+
+test "sliced and, or, and let* short-circuit, shadow, and preserve tail calls" {
+    var vm: Runtime = undefined;
+    vm.initInPlace();
+    var host = TestHost{};
+    var out: [128]u8 = undefined;
+    const examples = [_]struct { source: []const u8, expected: []const u8 }{
+        .{ .source = "(and)", .expected = "#t" },
+        .{ .source = "(or)", .expected = "#f" },
+        .{ .source = "(and 1 2 3)", .expected = "3" },
+        .{ .source = "(and 1 #f (/ 1 0))", .expected = "#f" },
+        .{ .source = "(or #f 42 (/ 1 0))", .expected = "42" },
+        .{ .source = "(or #f #f)", .expected = "#f" },
+        .{ .source = "(let* () 7)", .expected = "7" },
+        .{ .source = "(let* ((x 2) (y (+ x 3)) (x (* y 2))) (list x y))", .expected = "(10 5)" },
+        .{ .source = "(let* ((a (cons 1 2)) (b (cons a 3))) (car (car b)))", .expected = "1" },
+        .{ .source = "(list (zero? 0) (odd? 3) (abs -5) (gcd 12 18) (lcm 4 6) (string=? \"ab\" \"ab\") (string-length \"abc\"))", .expected = "(#t #t 5 6 12 #t 3)" },
+    };
+    for (examples) |example| {
+        try std.testing.expectEqualStrings(example.expected, try vm.evaluate(example.source, &host, &out));
+        var lease = SlicedContinuation{};
+        try std.testing.expect(try lease.begin(&vm, example.source));
+        while (true) {
+            if (try lease.poll(&host, 1, 17, &out)) |actual| {
+                try std.testing.expectEqualStrings(example.expected, actual);
+                break;
+            }
+            vm.collect();
+        }
+        try std.testing.expectEqual(@as(u8, 0), vm.ast_root_frame_count);
+    }
+
+    _ = try vm.evaluate("(define (all-pos xs) (or (null? xs) (and (> (car xs) 0) (all-pos (cdr xs)))))", &host, &out);
+    const tail_src = "(all-pos '(" ++ repeat("1 ", 120) ++ "))";
+    var tail_lease = SlicedContinuation{};
+    try std.testing.expect(try tail_lease.begin(&vm, tail_src));
+    while (true) {
+        if (try tail_lease.poll(&host, 16, 17, &out)) |actual| {
+            try std.testing.expectEqualStrings("#t", actual);
+            break;
+        }
+        vm.collect();
+    }
+    try std.testing.expect(tail_lease.lease.state.peak_frames < 8);
 }
 
 test "sliced length yields and preserves the remaining list" {
