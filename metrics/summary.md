@@ -13,7 +13,7 @@ Physical lines include comments and blanks. Test-code volume is not execution co
 
 ## nihos
 
-Commit: `87dcfde29ed4d8b889647077dbf1d54b1ffce905`; working tree dirty: `False`; UTC: 2026-12-29T10:14:05.493392+00:00.
+Commit: `22c9d71e5237477e771e25da2594aa5eb86d9272`; working tree dirty: `False`; UTC: 2026-12-29T22:00:40.641833+00:00.
 Measured source fingerprint: `568dbae3eac5e59fad80a402d7d735e9a70afbeb633bf1ed0e110966d3ae3a23`.
 
 | Area | Implementation | Tests | Tooling |
