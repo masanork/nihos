@@ -1,4 +1,4 @@
-# 0047: Lazy, borrowed A8 raster leases
+# 0068: Lazy, borrowed A8 raster leases
 
 Status: accepted for host/native-emulator qualification, 2026-10-28.
 

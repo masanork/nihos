@@ -1,4 +1,4 @@
-# 0050: Basic Japanese prohibition boundaries before placement
+# 0071: Basic Japanese prohibition boundaries before placement
 
 Status: accepted for host/native-emulator qualification, 2026-10-28.
 

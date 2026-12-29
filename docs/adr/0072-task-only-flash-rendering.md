@@ -1,4 +1,4 @@
-# 0051: Task-only rendering code in mapped Flash
+# 0072: Task-only rendering code in mapped Flash
 
 Status: accepted for host/native-emulator qualification, 2026-10-28.
 

@@ -1,4 +1,4 @@
-# 0048: Shared, borrowed RGB565 surfaces and A8 composition
+# 0069: Shared, borrowed RGB565 surfaces and A8 composition
 
 Status: accepted for host/native-emulator qualification, 2026-10-28.
 

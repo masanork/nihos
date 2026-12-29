@@ -3,7 +3,7 @@
 2026-10-27。実行ソース `1182a74`、ブランチ `codex/tab5-psram-physical-fix`。
 [前段のendpoint再接続](2026-10-26-tab5-storage-rebind.md)で残り512 Bだった
 内部heap最低値への余裕を、boot専用SD検査コードの配置変更で増やした。
-設計は[ADR 0047](../adr/0047-boot-sd-code-in-mapped-flash.md)。
+設計は[ADR 0061](../adr/0061-boot-sd-code-in-mapped-flash.md)。
 
 ## 変更と配置監査
 

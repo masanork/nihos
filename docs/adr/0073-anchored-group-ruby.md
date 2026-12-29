@@ -1,4 +1,4 @@
-# 0052: Anchored, bounded group ruby before line placement
+# 0073: Anchored, bounded group ruby before line placement
 
 Status: accepted for host/native-emulator qualification, 2026-10-28.
 

@@ -1,4 +1,4 @@
-# 0044: Bounded requests and blocking waits for the native font fixture
+# 0065: Bounded requests and blocking waits for the native font fixture
 
 Status: accepted for local emulator qualification, 2026-10-28.
 

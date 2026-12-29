@@ -196,7 +196,10 @@ repository's book, or change the typography. Books and fonts are bundled in
 Flash and work without SD or network access. Vertical text keeps Japanese
 upright and turns Latin text sideways with horizontal spacing.
 Press `n` to write, Esc in the document for the Scheme minibuffer, and Ctrl-C
-to return Home. Tab5 documents and settings currently live in RAM.
+to return Home. Scratch edits and settings live in RAM by default; when a
+provisioned microSD region is attached, the persistent `sqld` owner exposes
+Scheme SQL, file save/load, rollback and snapshots (see
+[sqld-xy-service.md](docs/planning/sqld-xy-service.md)).
 On Tab5, the Japanese radio certification mark and number are shown electronically:
 open Home → 表示設定 → 認証情報 (or press `s`, then `g` from Home).
 This information identifies the certified Tab5 design; changes to the radio,
@@ -209,38 +212,9 @@ book text renderer, file open/save and persistent display preferences.
 Physical results qualify the exact candidates recorded in the measurement
 files; new builds require their own input/display validation.
 
-## Project boundary
+## Native hardware profiles and probes
 
-nihos is a new, independent project. It is not MeOS and is not presented as a
-work by MeOS author shi3z.
-
-No MeOS source code is included in this initial repository. Any future reuse
-of a HAL, driver, or other implementation must first have a verified license
-or explicit permission, preserve attribution, and document the imported
-boundary and modifications.
-
-Sources used as specifications, references, or dependencies are recorded in
-[`provenance.toml`](provenance.toml). A source marked `reference-only` must not
-be copied into the repository. The native build can also produce explicitly
-incomplete [source SBOM and CBOM candidates](docs/supply-chain-inventory.md)
-bound to an image digest.
-
-## Repository policy
-
-- The repository is public from its first commit.
-- The fast host CI gate runs on every pull request and push to `main`.
-- The ESP32-P4 emulator smoke is manually dispatched until it becomes a
-  stable, useful gate for the native kernel rather than ESP-IDF bring-up.
-- Hardware claims require measurements on a physical Tab5; host builds and
-  simulators will be reported separately.
-
-## License
-
-Original nihos code and documentation are available under the
-[MIT License](LICENSE) unless otherwise noted. Third-party components, if
-introduced, will retain their own licenses and notices.
-
-Normal native Tab5 builds now enable connectivity by default:
+Normal native Tab5 builds enable connectivity by default:
 `sh tools/build-native.sh device`. A private `NIHOS_C6_WIFI_CONFIG` JSON is
 optional; without it Wi-Fi waits for settings while BLE discovery can run.
 See [ADR 0047](docs/adr/0047-default-connectivity-and-board-devices.md) and the
@@ -284,3 +258,34 @@ A finite UART1/RS485 foundation probe is opt-in with
 internal UART loopback with external transmit disabled; it does not establish
 RS485 wire support. See [ADR 0051](docs/adr/0051-native-rs485-bounded-exchange.md)
 for the timeout control and separate-adapter peer test.
+
+## Project boundary
+
+nihos is a new, independent project. It is not MeOS and is not presented as a
+work by MeOS author shi3z.
+
+No MeOS source code is included in this initial repository. Any future reuse
+of a HAL, driver, or other implementation must first have a verified license
+or explicit permission, preserve attribution, and document the imported
+boundary and modifications.
+
+Sources used as specifications, references, or dependencies are recorded in
+[`provenance.toml`](provenance.toml). A source marked `reference-only` must not
+be copied into the repository. The native build can also produce explicitly
+incomplete [source SBOM and CBOM candidates](docs/supply-chain-inventory.md)
+bound to an image digest.
+
+## Repository policy
+
+- The repository is public from its first commit.
+- The fast host CI gate runs on every pull request and push to `main`.
+- The ESP32-P4 emulator smoke is manually dispatched until it becomes a
+  stable, useful gate for the native kernel rather than ESP-IDF bring-up.
+- Hardware claims require measurements on a physical Tab5; host builds and
+  simulators will be reported separately.
+
+## License
+
+Original nihos code and documentation are available under the
+[MIT License](LICENSE) unless otherwise noted. Third-party components, if
+introduced, will retain their own licenses and notices.

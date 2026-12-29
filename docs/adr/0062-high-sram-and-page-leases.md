@@ -1,4 +1,4 @@
-# 0048: Retained high SRAM and externally described page leases
+# 0062: Retained high SRAM and externally described page leases
 
 Status: accepted for device qualification, 2026-10-27.
 

@@ -1,7 +1,7 @@
-# 0047: boot時だけのSD検査コードをmapped Flashへ移す
+# 0061: boot時だけのSD検査コードをmapped Flashへ移す
 
 2026-10-27。Status: Accepted（native opt-in SD qualification）。
-[0046](0046-storage-endpoint-epochs-and-rebind.md)の画像では160 KiB primary SRAM内のheapが
+[0060](0060-storage-endpoint-epochs-and-rebind.md)の画像では160 KiB primary SRAM内のheapが
 49,664 Bで、48 KiB最低値に対する余裕は512 Bだった。
 
 ## 判断

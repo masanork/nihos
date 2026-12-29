@@ -1,7 +1,7 @@
 # Tab5: 追加SRAMとページleaseの実機検証
 
 2026-10-27。実行ソース `8a66e2689714bc48bac3edcb2df5101094d3f7d1`、
-ブランチ `codex/tab5-high-sram`。設計は[ADR 0048](../adr/0048-high-sram-and-page-leases.md)。
+ブランチ `codex/tab5-high-sram`。設計は[ADR 0062](../adr/0062-high-sram-and-page-leases.md)。
 計画レビューで残っていた追加SRAMの実在・両CPUからの利用と、大容量割当ての丸めを確認した。
 複数storage clientの並行作業とは別worktreeで実施した。
 

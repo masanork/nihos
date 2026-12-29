@@ -7,7 +7,7 @@
 
 ## 追加実装
 
-- [ADR 0044](../adr/0044-native-storage-owner-and-copied-rpc.md)に従い、既存SMP/IPI試験の
+- [ADR 0058](../adr/0058-native-storage-owner-and-copied-rpc.md)に従い、既存SMP/IPI試験の
   全workerが終了・回収された後、各CPUのlifecycle stackを新しいnative taskで再利用する。
   CPU0がSD/littlefsを専有し、CPU1がclientとなる。各task stackは4 KiB。
 - `src/kernel/storage_rpc.zig`: 容量2のSPSC request/reply queue、sequence照合、

@@ -1,4 +1,4 @@
-# 0049 Memory broker page parents and admission
+# 0063 Memory broker page parents and admission
 
 Status: accepted kernel contract; host, RV32 compile, and opt-in native handoff qualified.
 Date: 2026-10-27.
