@@ -96,6 +96,7 @@ inline fn continuationPrimitiveAllowed(op: Op) bool {
         .string_equal_proc,
         .eq_proc,
         .eqv_proc,
+        .equal_proc,
         .memq_proc,
         .memv_proc,
         .assq_proc,
@@ -5563,7 +5564,7 @@ const ContinuationState = struct {
     // while control is yielded to the caller.
     const capacity = 95;
     const Frame = struct {
-        kind: enum { branch, call, sequence, logic_test, cond_test, let_init, member_scan, assoc_scan, append_copy, length_scan, list_build, reverse_copy, list_index, list_check },
+        kind: enum { branch, call, sequence, logic_test, cond_test, let_init, member_scan, assoc_scan, append_copy, length_scan, list_build, reverse_copy, list_index, list_check, equal_pair },
         expression: Ref,
         environment: Ref,
         cursor: Ref = 0,
@@ -5665,8 +5666,8 @@ const ContinuationState = struct {
         errdefer self.release(vm);
         for (0..quantum) |_| {
             if (force_gc) self.collect(vm);
-            try vm.tick(0);
             if (!self.returning) {
+                try vm.tick(0);
                 const r = self.expression;
                 if (isImmediate(r)) {
                     self.value = r;
@@ -5726,6 +5727,19 @@ const ContinuationState = struct {
                     try self.condClause(vm, c.b, self.environment, r);
                     continue;
                 }
+                if (special == .define) {
+                    if (self.environment == vm.global) return error.CannotCompile;
+                    var a: [16]Ref = @splat(0);
+                    const args = try vm.arguments(c.b, &a);
+                    if (args.len < 2 or vm.tagOf(args[0]) != .pair) return error.CannotCompile;
+                    const signature = vm.heap[args[0]];
+                    if (vm.tagOf(signature.a) != .symbol) return error.Syntax;
+                    const proc = try vm.closure(signature.b, vm.heap[c.b].b, self.environment);
+                    try vm.define(self.environment, signature.a, proc);
+                    self.value = 0;
+                    self.returning = true;
+                    continue;
+                }
                 if (special == .let or special == .let_star) {
                     var a: [16]Ref = @splat(0);
                     const args = try vm.arguments(c.b, &a);
@@ -5755,6 +5769,69 @@ const ContinuationState = struct {
                 return true;
             }
             const frame = &self.frames[self.count - 1];
+            switch (frame.kind) {
+                .equal_pair, .list_build, .reverse_copy, .list_index, .list_check, .length_scan, .append_copy, .member_scan, .assoc_scan => try vm.tick(0),
+                else => {},
+            }
+            if (frame.kind == .equal_pair) {
+                const a = frame.values[0];
+                const b = frame.values[1];
+                const same_leaf = if (try vm.equivalent(a, b)) true else blk: {
+                    const ta = vm.tagOf(a);
+                    const tb = vm.tagOf(b);
+                    if (ta != tb) break :blk false;
+                    if (ta == .string) break :blk std.mem.eql(u8, vm.string(a), vm.string(b));
+                    if (ta == .pair) {
+                        var root_idx = self.count - 1;
+                        while (!self.frames[root_idx].operator_done) root_idx -= 1;
+                        const root = &self.frames[root_idx];
+                        if (root.cursor >= 1024 or self.count == capacity) {
+                            const orig_left = root.expression;
+                            const orig_right = root.procedure;
+                            const env = root.environment;
+                            self.count = root_idx;
+                            self.value = if (try vm.equalValues(orig_left, orig_right, 0)) vm.yes else vm.no;
+                            self.environment = env;
+                            continue;
+                        }
+                        root.cursor += 1;
+                        if (vm.heap[a].b == vm.heap[b].b) {
+                            frame.values[0] = vm.heap[a].a;
+                            frame.values[1] = vm.heap[b].a;
+                        } else if (vm.heap[a].a == vm.heap[b].a) {
+                            frame.values[0] = vm.heap[a].b;
+                            frame.values[1] = vm.heap[b].b;
+                        } else {
+                            const car_a = vm.heap[a].a;
+                            const car_b = vm.heap[b].a;
+                            frame.values[0] = vm.heap[a].b;
+                            frame.values[1] = vm.heap[b].b;
+                            var child = Frame{ .kind = .equal_pair, .expression = 0, .environment = frame.environment, .count = 2, .operator_done = false };
+                            child.values[0] = car_a;
+                            child.values[1] = car_b;
+                            try self.push(child);
+                        }
+                        continue;
+                    }
+                    break :blk false;
+                };
+                if (!same_leaf) {
+                    var root_idx = self.count - 1;
+                    while (!self.frames[root_idx].operator_done) root_idx -= 1;
+                    self.value = vm.no;
+                    self.environment = self.frames[root_idx].environment;
+                    self.count = root_idx;
+                    continue;
+                }
+                if (frame.operator_done) {
+                    self.value = vm.yes;
+                    self.environment = frame.environment;
+                    self.count -= 1;
+                } else {
+                    self.count -= 1;
+                }
+                continue;
+            }
             if (frame.kind == .list_build) {
                 const next = try vm.pair(frame.values[frame.count - 1], frame.expression);
                 frame.expression = next;
@@ -6028,6 +6105,15 @@ const ContinuationState = struct {
             if (!isImmediateOp(procedure)) return error.Type;
             const op = toImmediateOp(procedure);
             if (!continuationPrimitiveAllowed(op)) return error.CannotCompile;
+            if (op == .equal_proc) {
+                if (frame.count != 2) return error.Arity;
+                frame.kind = .equal_pair;
+                frame.expression = frame.values[0];
+                frame.procedure = frame.values[1];
+                frame.cursor = 0;
+                frame.operator_done = true;
+                continue;
+            }
             if (op == .list) {
                 if (frame.count == 0) {
                     self.value = 0;
@@ -6275,23 +6361,33 @@ test "continuation prototype let root under reuse" {
 // closed call graph; it is not wired into Runtime.evaluate.
 const ContinuationAdmission = struct {
     const max_symbols = 64;
+    const LocalKind = enum { none, value, proc };
     locals: [max_symbols]Ref = @splat(0),
+    local_is_proc: [max_symbols]bool = @splat(false),
     local_count: usize = 0,
     visited: [max_symbols]Ref = @splat(0),
     visited_count: usize = 0,
     nodes: usize = 0,
 
-    fn isLocal(self: *const @This(), symbol: Ref) linksection(code_section) bool {
-        for (self.locals[0..self.local_count]) |name| if (name == symbol) return true;
-        return false;
+    inline fn localKind(self: *const @This(), symbol: Ref) LocalKind {
+        var i = self.local_count;
+        while (i > 0) {
+            i -= 1;
+            if (self.locals[i] == symbol) return if (self.local_is_proc[i]) .proc else .value;
+        }
+        return .none;
     }
-    fn addLocal(self: *@This(), symbol: Ref) linksection(code_section) bool {
+    fn isLocal(self: *const @This(), symbol: Ref) linksection(code_section) bool {
+        return self.localKind(symbol) != .none;
+    }
+    inline fn addLocal(self: *@This(), symbol: Ref, is_proc: bool) bool {
         if (self.local_count == self.locals.len) return false;
         self.locals[self.local_count] = symbol;
+        self.local_is_proc[self.local_count] = is_proc;
         self.local_count += 1;
         return true;
     }
-    fn closure(self: *@This(), vm: *const Runtime, procedure: Ref, depth: usize) linksection(code_section) bool {
+    inline fn closure(self: *@This(), vm: *const Runtime, procedure: Ref, depth: usize) bool {
         for (self.visited[0..self.visited_count]) |old| if (old == procedure) return true;
         if (self.visited_count == self.visited.len or depth >= 32) return false;
         const c = vm.heap[procedure];
@@ -6303,18 +6399,52 @@ const ContinuationAdmission = struct {
         self.visited_count += 1;
         const saved = self.local_count;
         const saved_locals = self.locals;
+        const saved_procs = self.local_is_proc;
         self.local_count = 0;
         defer {
             self.locals = saved_locals;
+            self.local_is_proc = saved_procs;
             self.local_count = saved;
         }
-        for (formals.fixed[0..formals.count]) |name| if (!self.addLocal(name)) return false;
-        return self.sequence(vm, c.b, depth + 1);
+        for (formals.fixed[0..formals.count]) |name| if (!self.addLocal(name, false)) return false;
+        return self.sequence(vm, c.b, depth + 1, true);
     }
-    fn sequence(self: *@This(), vm: *const Runtime, list: Ref, depth: usize) linksection(code_section) bool {
+    fn sequence(self: *@This(), vm: *const Runtime, list: Ref, depth: usize, allow_defines: bool) linksection(code_section) bool {
+        if (depth >= 32) return false;
         var items: [16]Ref = @splat(0);
         const expressions = vm.arguments(list, &items) catch return false;
-        for (expressions) |expr| if (!self.expression(vm, expr, depth + 1)) return false;
+        if (!allow_defines) {
+            for (expressions) |expr| if (!self.expression(vm, expr, depth + 1)) return false;
+            return true;
+        }
+        const saved = self.local_count;
+        defer self.local_count = saved;
+        var def_count: usize = 0;
+        while (def_count < expressions.len) : (def_count += 1) {
+            const expr = expressions[def_count];
+            if (vm.tagOf(expr) != .pair) break;
+            const pair = vm.heap[expr];
+            if (vm.tagOf(pair.a) != .symbol or Runtime.opcode(vm.string(pair.a)) != .define) break;
+            var def_args_storage: [16]Ref = @splat(0);
+            const def_args = vm.arguments(pair.b, &def_args_storage) catch return false;
+            if (def_args.len < 2 or vm.tagOf(def_args[0]) != .pair) return false;
+            const signature = vm.heap[def_args[0]];
+            if (vm.tagOf(signature.a) != .symbol) return false;
+            const formals = vm.formals(signature.b) catch return false;
+            if (formals.rest != 0) return false;
+            if (!self.addLocal(signature.a, true)) return false;
+        }
+        if (def_count > 0 and def_count == expressions.len) return false;
+        for (expressions[0..def_count]) |expr| {
+            const pair = vm.heap[expr];
+            const signature = vm.heap[vm.heap[pair.b].a];
+            const formals = vm.formals(signature.b) catch return false;
+            const fn_saved = self.local_count;
+            defer self.local_count = fn_saved;
+            for (formals.fixed[0..formals.count]) |name| if (!self.addLocal(name, false)) return false;
+            if (!self.sequence(vm, vm.heap[pair.b].b, depth + 1, true)) return false;
+        }
+        for (expressions[def_count..]) |expr| if (!self.expression(vm, expr, depth + 1)) return false;
         return true;
     }
     fn expression(self: *@This(), vm: *const Runtime, expr: Ref, depth: usize) linksection(code_section) bool {
@@ -6335,7 +6465,7 @@ const ContinuationAdmission = struct {
         if (op) |special| switch (special) {
             .quote => return args.len == 1,
             .if_ => return args.len == 3 and self.expression(vm, args[0], depth + 1) and self.expression(vm, args[1], depth + 1) and self.expression(vm, args[2], depth + 1),
-            .begin, .and_, .or_ => return self.sequence(vm, pair.b, depth + 1),
+            .begin, .and_, .or_ => return self.sequence(vm, pair.b, depth + 1, false),
             .cond => {
                 for (args, 0..) |clause, i| {
                     var fields: [16]Ref = @splat(0);
@@ -6366,9 +6496,8 @@ const ContinuationAdmission = struct {
                     // Parallel let initializers see the outer scope only.
                     if (!self.expression(vm, fields[1], depth + 1)) return false;
                 }
-                for (names[0..bindings.len]) |name| if (!self.addLocal(name)) return false;
-                for (args[1..]) |body| if (!self.expression(vm, body, depth + 1)) return false;
-                return true;
+                for (names[0..bindings.len]) |name| if (!self.addLocal(name, false)) return false;
+                return self.sequence(vm, vm.heap[pair.b].b, depth + 1, true);
             },
             .let_star => {
                 if (args.len < 2) return false;
@@ -6381,21 +6510,26 @@ const ContinuationAdmission = struct {
                     const fields = vm.arguments(entry, &b) catch return false;
                     if (fields.len != 2 or vm.tagOf(fields[0]) != .symbol) return false;
                     if (!self.expression(vm, fields[1], depth + 1)) return false;
-                    if (!self.isLocal(fields[0]) and !self.addLocal(fields[0])) return false;
+                    if (!self.addLocal(fields[0], false)) return false;
                 }
-                for (args[1..]) |body| if (!self.expression(vm, body, depth + 1)) return false;
-                return true;
+                return self.sequence(vm, vm.heap[pair.b].b, depth + 1, true);
             },
             else => if (@backingInt(special) < @backingInt(Op.add)) return false,
         };
-        if (self.isLocal(pair.a)) return false; // Dynamic procedure parameter.
-        const binding = vm.lookup(vm.global, pair.a);
-        if (binding != 0) {
-            const procedure = vm.heap[binding].b;
-            if (vm.tagOf(procedure) != .closure or !self.closure(vm, procedure, depth + 1)) return false;
-        } else {
-            const builtin = op orelse return false;
-            if (!continuationPrimitiveAllowed(builtin)) return false;
+        switch (self.localKind(pair.a)) {
+            .value => return false, // Dynamic procedure parameter.
+            .proc => {}, // Locally defined pure internal procedure.
+            .none => {
+                const binding = vm.lookup(vm.global, pair.a);
+                if (binding != 0) {
+                    const procedure = vm.heap[binding].b;
+                    if (vm.tagOf(procedure) != .closure or !self.closure(vm, procedure, depth + 1)) return false;
+                } else if (op) |builtin| {
+                    if (!continuationPrimitiveAllowed(builtin)) return false;
+                } else if (!std.mem.eql(u8, vm.string(pair.a), "error")) {
+                    return false;
+                }
+            },
         }
         for (args) |arg| if (!self.expression(vm, arg, depth + 1)) return false;
         return true;
@@ -6646,8 +6780,134 @@ test "continuation admits bounded pair selectors and equivalence safely" {
     try std.testing.expectEqualStrings("#t", try vm.evaluate("(eq? 1 2)", &host, &out));
     try std.testing.expectEqualStrings("1", try vm.evaluate("side", &host, &out));
     var unbounded = SlicedContinuation{};
-    try std.testing.expect(!try unbounded.begin(&vm, "(equal? '(1 2) '(1 2))"));
+    try std.testing.expect(!try unbounded.begin(&vm, "(assoc 'a '((a 1)))"));
     try std.testing.expect(!try unbounded.begin(&vm, "(member 'a '(a))"));
+}
+
+test "sliced equal? handles flat lists, trees, strings, cycles, and GC" {
+    var vm: Runtime = undefined;
+    vm.initInPlace();
+    var host = TestHost{};
+    var out: [256]u8 = undefined;
+    const examples = [_]struct { source: []const u8, expected: []const u8 }{
+        .{ .source = "(equal? '() '())", .expected = "#t" },
+        .{ .source = "(equal? '(1 2 3) '(1 2 3))", .expected = "#t" },
+        .{ .source = "(equal? '(1 2 3) '(1 2 4))", .expected = "#f" },
+        .{ .source = "(equal? '((a (b c)) \"hi\" 42) '((a (b c)) \"hi\" 42))", .expected = "#t" },
+        .{ .source = "(equal? '((a (b c)) \"hi\") '((a (b d)) \"hi\"))", .expected = "#f" },
+        .{ .source = "(equal? (list (cons 1 2) (cons 3 4)) (list (cons 1 2) (cons 3 4)))", .expected = "#t" },
+        .{ .source = "(equal? '(1 . 2) '(1 2))", .expected = "#f" },
+    };
+    for (examples) |example| {
+        try std.testing.expectEqualStrings(example.expected, try vm.evaluate(example.source, &host, &out));
+        var lease = SlicedContinuation{};
+        try std.testing.expect(try lease.begin(&vm, example.source));
+        while (true) {
+            if (try lease.poll(&host, 1, 17, &out)) |actual| {
+                try std.testing.expectEqualStrings(example.expected, actual);
+                break;
+            }
+            vm.collect();
+        }
+        try std.testing.expectEqual(@as(u8, 0), vm.ast_root_frame_count);
+    }
+
+    const long_eq = "(equal? '(" ++ repeat("x ", 80) ++ "z) '(" ++ repeat("x ", 80) ++ "z))";
+    var long_lease = SlicedContinuation{};
+    try std.testing.expect(try long_lease.begin(&vm, long_eq));
+    var eq_yields: usize = 0;
+    while (true) {
+        if (try long_lease.poll(&host, 1, 17, &out)) |actual| {
+            try std.testing.expectEqualStrings("#t", actual);
+            break;
+        }
+        if (long_lease.lease.state.count > 0 and long_lease.lease.state.frames[long_lease.lease.state.count - 1].kind == .equal_pair) eq_yields += 1;
+        vm.collect();
+    }
+    try std.testing.expect(eq_yields >= 80);
+    try std.testing.expect(long_lease.lease.state.peak_frames < 8);
+
+    // Cyclic graphs fall back to Union-Find equalValues and match synchronous evaluate.
+    _ = try vm.evaluate("(define c1 (cons 'a '())) (set-cdr! c1 c1) (define c2 (cons 'a '())) (set-cdr! c2 c2) (define c3 (cons 'b '())) (set-cdr! c3 c3)", &host, &out);
+    for ([_]struct { source: []const u8, expected: []const u8 }{
+        .{ .source = "(equal? c1 c2)", .expected = "#t" },
+        .{ .source = "(equal? c1 c3)", .expected = "#f" },
+    }) |cyc| {
+        try std.testing.expectEqualStrings(cyc.expected, try vm.evaluate(cyc.source, &host, &out));
+        var cyc_lease = SlicedContinuation{};
+        try std.testing.expect(try cyc_lease.begin(&vm, cyc.source));
+        while (true) {
+            if (try cyc_lease.poll(&host, 64, 17, &out)) |actual| {
+                try std.testing.expectEqualStrings(cyc.expected, actual);
+                break;
+            }
+            vm.collect();
+        }
+        try std.testing.expectEqual(@as(u8, 0), vm.ast_root_frame_count);
+    }
+    var bad = SlicedContinuation{};
+    try std.testing.expect(try bad.begin(&vm, "(equal? 1)"));
+    try std.testing.expectError(error.Arity, bad.poll(&host, 16, 17, &out));
+    var shadow = SlicedContinuation{};
+    try std.testing.expect(!try shadow.begin(&vm, "(let ((equal? (lambda (a b) #f))) (equal? 1 1))"));
+}
+
+test "sliced internal define and unbound error support block structure safely" {
+    var vm: Runtime = undefined;
+    vm.initInPlace();
+    var host = TestHost{};
+    var out: [256]u8 = undefined;
+    _ = try vm.evaluate(
+        "(define (sum-scaled xs factor) (define (loop rest acc) (if (null? rest) acc (loop (cdr rest) (+ acc (* factor (car rest)))))) (loop xs 0)) " ++
+            "(define (parity n) (define (even-p k) (if (= k 0) #t (odd-p (- k 1)))) (define (odd-p k) (if (= k 0) #f (even-p (- k 1)))) (even-p n)) " ++
+            "(define (checked-div a b) (if (= b 0) (error \"zero\" a) (quotient a b))) " ++
+            "(define side 0) " ++
+            "(define (dirty-inner x) (define (bump y) (set! side (+ side y)) y) (bump x)) " ++
+            "(define (shadow-inner x) (define (f y) (+ y 1)) (let ((f x)) (f 2)))",
+        &host,
+        &out,
+    );
+    for ([_]struct { source: []const u8, expected: []const u8 }{
+        .{ .source = "(sum-scaled '(1 2 3 4) 10)", .expected = "100" },
+        .{ .source = "(parity 80)", .expected = "#t" },
+        .{ .source = "(parity 81)", .expected = "#f" },
+        .{ .source = "(let ((k 3)) (define (addk v) (+ v k)) (addk 7))", .expected = "10" },
+        .{ .source = "(checked-div 21 3)", .expected = "7" },
+    }) |example| {
+        try std.testing.expectEqualStrings(example.expected, try vm.evaluate(example.source, &host, &out));
+        var lease = SlicedContinuation{};
+        try std.testing.expect(try lease.begin(&vm, example.source));
+        while (true) {
+            if (try lease.poll(&host, 1, 17, &out)) |actual| {
+                try std.testing.expectEqualStrings(example.expected, actual);
+                break;
+            }
+            vm.collect();
+        }
+        try std.testing.expectEqual(@as(u8, 0), vm.ast_root_frame_count);
+    }
+
+    // Reaching an unbound (error ...) returns error.Unbound just like synchronous evaluate.
+    try std.testing.expectError(error.Unbound, vm.evaluate("(checked-div 1 0)", &host, &out));
+    var err_lease = SlicedContinuation{};
+    try std.testing.expect(try err_lease.begin(&vm, "(checked-div 1 0)"));
+    while (true) {
+        const res = err_lease.poll(&host, 1, 17, &out) catch |err| {
+            try std.testing.expectEqual(error.Unbound, err);
+            break;
+        };
+        if (res != null) return error.TestUnexpectedResult;
+        vm.collect();
+    }
+    try std.testing.expect(!vm.running);
+
+    // Reject side effects, top-level define, value shadowing of internal proc, and error arg effects.
+    var rejected = SlicedContinuation{};
+    try std.testing.expect(!try rejected.begin(&vm, "(dirty-inner 1)"));
+    try std.testing.expect(!try rejected.begin(&vm, "(shadow-inner 1)"));
+    try std.testing.expect(!try rejected.begin(&vm, "(define (top x) x)"));
+    try std.testing.expect(!try rejected.begin(&vm, "(error \"boom\" (set! side 1))"));
+    try std.testing.expectEqualStrings("0", try vm.evaluate("side", &host, &out));
 }
 
 test "sliced list, reverse, assoc, indexing, and list? preserve roots across collection" {
