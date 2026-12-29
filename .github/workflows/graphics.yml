@@ -25,6 +25,11 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
+      - name: Cache pinned Zig toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/zig-0.17.0
+          key: zig-0.17.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/bootstrap-zig.sh') }}
       - uses: espressif/install-esp-idf-action@8fc05d1470d5591417e7a3707a1f2bec178db4ae
         with:
           version: v5.4.4
