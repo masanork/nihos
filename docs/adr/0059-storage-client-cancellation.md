@@ -1,7 +1,7 @@
-# 0045: stopped storage clientの未完了RPCをownerで回収する
+# 0059: stopped storage clientの未完了RPCをownerで回収する
 
 2026-10-26。Status: Accepted（opt-in native qualification）。
-[0044](0044-native-storage-owner-and-copied-rpc.md)の一対一copy RPCを拡張する。
+[0058](0058-native-storage-owner-and-copied-rpc.md)の一対一copy RPCを拡張する。
 
 ## 判断
 

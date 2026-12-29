@@ -1,5 +1,11 @@
 # `xy` アーキテクチャと `src/graphics/ttf.zig` 設計仕様
 
+2026-12-29追記: `src/xy/scheme_runtime.zig` の継続ベース評価器（sliced continuation
+evaluator）は、純関数サブセット（`let*`、`and`/`or`、ローカル内部関数 `define`、高階
+`lambda`・可変長仮引数、`map`、`apply`、再入可能な `equal?` / `member` / `assoc` /
+`memq` / `memv` / `assq` / `assv` / `list` / `reverse` / `append` / `length` /
+`list-ref` / `list-tail` / `list?`、有界 `expt` / `string-append`、および閉世界純粋性検査による自動受理）まで `main` へ着地した（SICP 342 ケース検証で純関数 251/251 ケース受理・333 ケース一致・リグレッション 0）。これはホスト検証と RV32 静的リンク監査の結果であり、Tab5 実機での長時間動作保証とは別ゲートである。
+
 2026-10-31追記: [sqld・filesystem bindingの現状](sqld-xy-service.md)に、Macで通る
 SQL・本文保存・snapshot復元と、Tab5通常起動へ接続するための残りのgateを記した。
 

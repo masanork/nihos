@@ -1,4 +1,4 @@
-# 0043: Opt-in native font execution with task-owned extents
+# 0064: Opt-in native font execution with task-owned extents
 
 Status: accepted for local emulator and structural image qualification,
 2026-10-28. Physical qualification remains pending.

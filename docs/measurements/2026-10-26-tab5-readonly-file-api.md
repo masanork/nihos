@@ -10,7 +10,7 @@
 ## 実装
 
 [C header](../../include/nihos_storage.h)は`stat/open/read_at/close/release_owner/unmount/destroy`を定義する。
-実装は`src/services/storage_littlefs.c`、設計は[ADR 0043](../adr/0043-fixed-memory-readonly-file-backend.md)。
+実装は`src/services/storage_littlefs.c`、設計は[ADR 0057](../adr/0057-fixed-memory-readonly-file-backend.md)。
 unmodified littlefs v2.11.3の`LFS_READONLY` / `LFS_NO_MALLOC`は維持した。
 
 - mutable state、config、cache、path、fileは全てcaller-owned workspaceに置く。

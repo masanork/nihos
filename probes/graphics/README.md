@@ -522,7 +522,7 @@ directory and their identities and sizes are recorded in the receipt.
 
 The later [native fixture](../../docs/native-graphics.md) now executes a real P4
 emulator boot/task/timer path, borrowed A8 raster leases and offscreen RGB565
-composition. The [basic-prohibition decision](../../docs/adr/0050-basic-japanese-break-policy.md)
+composition. The [basic-prohibition decision](../../docs/adr/0071-basic-japanese-break-policy.md)
 adds source-boundary policy ahead of cluster placement. It retains the earlier
 unwrapped and cluster-only pixel checks and adds a third pass using the same
 canvas. This remains offscreen evidence, separate from native scanout or Tab5.
@@ -552,7 +552,7 @@ cache/display validation remain separate work.
 
 ## Renderer placement follow-up
 
-The [task-only rendering decision](../../docs/adr/0051-task-only-flash-rendering.md)
+The [task-only rendering decision](../../docs/adr/0072-task-only-flash-rendering.md)
 splits the native SRAM wrapper (context, allocation, guards, free) from two
 explicitly whitelisted RX Flash functions (`native_surface.paint`/`draw`). The
 new span follows the unchanged fonts in the existing second loader mapping.
@@ -563,7 +563,7 @@ It does not grant cache-off rendering or establish physical cache/latency behavi
 
 ## Anchored group ruby
 
-The [group-ruby decision](../../docs/adr/0052-anchored-group-ruby.md) adds a
+The [group-ruby decision](../../docs/adr/0073-anchored-group-ruby.md) adds a
 bounded value planner above shaping. Canonical `ruby_cases.json` binds UTF-8
 body/ruby intervals; the font request/worker glyph ABI is unchanged. Generate
 an independent batch reference from the existing pinned host A8 masks with:
@@ -615,11 +615,11 @@ interrupts, allocation, guards and retirement. Both the 48 KiB SRAM heap floor a
 16 KiB frontend Flash ceiling remain enforced with runtime safety checks enabled.
 Fonts remain immutable Flash fixtures. Persistent native font IO, application
 routing, service restart, full typography and physical LCD/cache validation are
-still separate gates; see [ADR 0053](../../docs/adr/0053-runtime-text-context.md).
+still separate gates; see [ADR 0074](../../docs/adr/0074-runtime-text-context.md).
 
 ## Demand-owned queue payloads
 
-[ADR 0054](../../docs/adr/0054-demand-owned-font-queue-storage.md) replaces the
+[ADR 0075](../../docs/adr/0075-demand-owned-font-queue-storage.md) replaces the
 serialized native exchange's two inline slots with one borrowed payload slot
 per direction. SRAM retains channel descriptors and release/acquire counters;
 the task-owned PSRAM archive contains the Request/Reply copies. It is bound

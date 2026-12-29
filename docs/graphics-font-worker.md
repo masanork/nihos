@@ -8,23 +8,23 @@ native P4 boot/task/timer execution in the emulator and both revision-profile
 image audits. Four client cycles now share one live task and service-owned
 HB backing through a bounded request/reply fixture. Empty receives block in
 the scheduler, and an explicit terminal acknowledgment precedes EXIT. The
-[request-boundary decision](adr/0044-native-font-request-waits.md) limits this to
-one dispatcher. The [owned-text extension](adr/0045-owned-font-text-requests.md)
+[request-boundary decision](adr/0065-native-font-request-waits.md) limits this to
+one dispatcher. The [owned-text extension](adr/0066-owned-font-text-requests.md)
 now copies bounded UTF-8 body/ruby inputs and render settings, and isolates a
-missing-glyph failure. [Owned glyph metadata](adr/0046-owned-glyph-metadata.md)
+missing-glyph failure. [Owned glyph metadata](adr/0067-owned-glyph-metadata.md)
 now survives face close, source-buffer poisoning and task retirement, with atomic capacity
-failure. [A8 raster leases](adr/0047-borrowed-a8-raster-leases.md) now hold one
+failure. [A8 raster leases](adr/0068-borrowed-a8-raster-leases.md) now hold one
 request's task-owned pixels until an acknowledged release, with stale-token
-and foreign-free checks. The [shared surface consumer](adr/0048-borrowed-rgb565-surfaces.md)
+and foreign-free checks. The [shared surface consumer](adr/0069-borrowed-rgb565-surfaces.md)
 now blends those pixels into RGB565 with clipping before release.
-[Bounded cluster flow](adr/0049-bounded-cluster-flow.md) also wraps horizontal
+[Bounded cluster flow](adr/0070-bounded-cluster-flow.md) also wraps horizontal
 and vertical runs without splitting equal shaping clusters, reusing the same
-canvas. A [basic Japanese prohibition subset](adr/0050-basic-japanese-break-policy.md)
+canvas. A [basic Japanese prohibition subset](adr/0071-basic-japanese-break-policy.md)
 now constrains source boundaries, with native offscreen digests and host
-negative controls. [Explicit group-ruby layout](adr/0052-anchored-group-ruby.md)
+negative controls. [Explicit group-ruby layout](adr/0073-anchored-group-ruby.md)
 now binds source ranges and follows the parent through horizontal/vertical flow.
 Complete Japanese line breaking, ruby spacing/overhang and dynamic native
-annotation construction remain pending. [Task-only rendering placement](adr/0051-task-only-flash-rendering.md)
+annotation construction remain pending. [Task-only rendering placement](adr/0072-task-only-flash-rendering.md)
 now puts the two borrowed-buffer paint/draw functions in mapped Flash; the
 ownership/context wrapper and all task/allocator/interrupt helpers remain SRAM.
 Fixed font stack/library regions and PSRAM charges are unchanged. Native

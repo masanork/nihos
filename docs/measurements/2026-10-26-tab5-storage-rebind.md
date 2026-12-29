@@ -3,7 +3,7 @@
 2026-10-26。実行ソース `6c99109`、ブランチ `codex/tab5-psram-physical-fix`。
 [未完了RPCを伴う強制終了](2026-10-26-tab5-storage-cancellation.md)に続き、
 **停止したCPU1 clientを回収し、同じslot/stackを新しいtask generationで再利用する経路**を追加した。
-設計は[ADR 0046](../adr/0046-storage-endpoint-epochs-and-rebind.md)。
+設計は[ADR 0060](../adr/0060-storage-endpoint-epochs-and-rebind.md)。
 
 ## 実装
 

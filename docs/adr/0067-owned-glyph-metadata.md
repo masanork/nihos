@@ -1,4 +1,4 @@
-# 0046: Owned, bounded glyph metadata in font replies
+# 0067: Owned, bounded glyph metadata in font replies
 
 Status: accepted for host/native-emulator qualification, 2026-10-28.
 

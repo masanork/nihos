@@ -1,4 +1,4 @@
-# ADR 0044: Native storage owner and copied RPC
+# ADR 0058: Native storage owner and copied RPC
 
 - Status: accepted for opt-in two-task qualification
 - Date: 2026-10-26

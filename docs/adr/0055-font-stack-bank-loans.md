@@ -22,7 +22,7 @@ font admission and after retirement are allowed. The gate is not an allocator,
 PMP capability, lock, page registration or kernel free-heap accounting.
 
 The existing broker contract was reviewed at commit b69b7c3 (memory_broker.zig,
-page_pool.zig and ADR 0049). No source was copied. Future integration should give
+page_pool.zig and ADR 0063). No source was copied. Future integration should give
 the whole bank to one broker and pin its parent through the live scheduler frame
 lifetime; this experiment does not register the range with a second allocator or
 bypass group quotas/floors. Platform serialization and quiescence proofs remain

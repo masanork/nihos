@@ -1,4 +1,4 @@
-# 0049: Bounded flow of indivisible shaping clusters
+# 0070: Bounded flow of indivisible shaping clusters
 
 Status: accepted for host/native-emulator qualification, 2026-10-28.
 

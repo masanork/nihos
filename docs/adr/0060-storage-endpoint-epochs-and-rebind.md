@@ -1,7 +1,7 @@
-# 0046: storage endpointを世代付きで再接続する
+# 0060: storage endpointを世代付きで再接続する
 
 2026-10-26。Status: Accepted（opt-in native qualification）。
-[0045](0045-storage-client-cancellation.md)の強制終了後、同じowner/mountを保持したまま新clientを接続する。
+[0059](0059-storage-client-cancellation.md)の強制終了後、同じowner/mountを保持したまま新clientを接続する。
 
 ## 判断
 

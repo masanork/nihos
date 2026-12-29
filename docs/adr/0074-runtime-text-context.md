@@ -1,4 +1,4 @@
-# 0053: Runtime-owned text and layout context bound to the font reply
+# 0074: Runtime-owned text and layout context bound to the font reply
 
 Status: accepted for bounded host/native-emulator qualification, 2026-10-28.
 

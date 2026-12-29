@@ -3,7 +3,7 @@
 2026-10-26。実行ソース `d3f0dd9`、ブランチ `codex/tab5-psram-physical-fix`。
 [通常EXITまでの前段](2026-10-26-tab5-storage-owner-rpc.md)に続き、
 **未完了のRPCを残してCPU1 client taskを強制終了し、CPU0 owner taskで回収する経路**を追加した。
-[ADR 0045](../adr/0045-storage-client-cancellation.md)を参照。
+[ADR 0059](../adr/0059-storage-client-cancellation.md)を参照。
 
 ## 実装と試験の境界
 

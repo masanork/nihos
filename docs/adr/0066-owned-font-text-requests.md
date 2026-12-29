@@ -1,4 +1,4 @@
-# 0045: Bounded, owned UTF-8 inputs for font requests
+# 0066: Bounded, owned UTF-8 inputs for font requests
 
 Status: accepted for local host/native-emulator qualification, 2026-10-28.
 
@@ -39,7 +39,7 @@ applications is not part of this fixture.
 
 Retain four original 16-case matrices as a regression baseline, then issue four
 text requests and one ordered stop. Preserve blocking waits, the independent
-terminal acknowledgment and task-ledger retirement from ADR 0044. Record
+terminal acknowledgment and task-ledger retirement from ADR 0065. Record
 fixed queue/stack costs separately from demand PSRAM; bounded input capacity
 is not a worst-case font or stack proof.
 

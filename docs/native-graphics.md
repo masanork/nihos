@@ -181,7 +181,7 @@ inside the font worker. Bootstrap deliberately holds each request for two
 real ticks and verifies unchanged worker runtime. This is font-task blocking,
 not whole-system WFI or a physical power/timing measurement.
 
-The [request-boundary decision](adr/0044-native-font-request-waits.md) specifies
+The [request-boundary decision](adr/0065-native-font-request-waits.md) specifies
 two two-slot SPSC queues, copied IDs/results and one client dispatcher. Four
 matrix requests produce 64 cases, followed by five bounded text requests and
 an ordered stop request. The terminal reply must be copied and its space notification completed before an
@@ -189,7 +189,7 @@ independent acknowledgment permits worker EXIT. A task yield is forced between
 releasing that reply slot and notifying the worker to exercise this lifetime
 window. All ten replies, acknowledgments and empty queues are required.
 
-The [owned-text decision](adr/0045-owned-font-text-requests.md) adds body and
+The [owned-text decision](adr/0066-owned-font-text-requests.md) adds body and
 optional ruby arrays copied inline into the queue: 128 and 64 UTF-8 bytes.
 Requests specify font, body size, direction and hinting. The producer poisons
 its original bytes/settings before waking the worker; all five text replies
@@ -198,13 +198,13 @@ A deliberately missing U+10FFFF glyph and a 17-glyph output overflow publish
 zero runs/hash/glyphs with distinct typed failures, after which two other text
 requests succeed. Body/ruby runs are shaped and rasterized independently; this is not ruby placement or layout.
 
-The [owned-glyph decision](adr/0046-owned-glyph-metadata.md) adds up to 16
+The [owned-glyph decision](adr/0067-owned-glyph-metadata.md) adds up to 16
 copied glyph records. Glyph IDs, byte clusters, run tags, ppem, signed advances/
 offsets, bitmap bearings and dimensions match the
 [host glyph reference](measurements/2026-10-28-font-glyph-host.json) for all 33
 successful glyphs. After publication the worker poisons its reusable packet;
 consumer snapshots remain valid after library close and task retirement.
-The [A8 lease decision](adr/0047-borrowed-a8-raster-leases.md) now supplies
+The [A8 lease decision](adr/0068-borrowed-a8-raster-leases.md) now supplies
 actual pixel bytes through an owner/token-checked const view. Each successful
 request retains its tightly packed A8 prefix across two real ticks, reconstructs
 the original draw digest, then retires and releases it through a control
@@ -223,7 +223,7 @@ it does not apply paragraph/ruby placement or present on a native display.
 Multiple applications still need a broker or distinct client channels;
 concurrent producers, cancellation and service restart remain unqualified.
 
-The [shared surface decision](adr/0048-borrowed-rgb565-surfaces.md) defines an
+The [shared surface decision](adr/0069-borrowed-rgb565-surfaces.md) defines an
 allocation-free RGB565LE/A8 API with signed placement, clipping, alpha blending,
 non-aliasing and preserved row padding. The native consumer composites all 33
 glyphs into three temporary offscreen surfaces **before** releasing raster
@@ -246,7 +246,7 @@ LCD captures or a paragraph/ruby layout implementation:
 ![Vertical runs clipped to the viewport](measurements/2026-10-28-surface-vertical.png)
 ![Negative horizontal origin clipped at the left](measurements/2026-10-28-surface-clipped.png)
 
-The [bounded cluster-flow decision](adr/0049-bounded-cluster-flow.md) adds an
+The [bounded cluster-flow decision](adr/0070-bounded-cluster-flow.md) adds an
 allocation-free 26.6 cursor and an adapter grouping equal shaping clusters.
 A group moves intact to the next line/column. Capacity/advance errors preserve
 the cursor; unsupported cluster order and cross-axis advances are rejected.
@@ -274,7 +274,7 @@ free. This archive plus the temporary canvas fit the bootstrap's existing two-ro
 Its final free restores the original CPU0 heap; it is separate from the
 font-task heap baseline and is not a persistent font-service allocation.
 
-The [basic Japanese break policy](adr/0050-basic-japanese-break-policy.md)
+The [basic Japanese break policy](adr/0071-basic-japanese-break-policy.md)
 separates UTF-8 scalar boundaries from shaping and placement. It joins whole
 clusters across prohibited boundaries before the flow cursor places them.
 The supported opening/closing brackets, punctuation, small kana and related
@@ -304,7 +304,7 @@ span; its real-time source-map preparation and IO path remain unqualified.
 That prohibition-only device build reached the unchanged 48 KiB primary heap
 floor. The following placement change recovers headroom without reducing it.
 
-The [task-only Flash rendering decision](adr/0051-task-only-flash-rendering.md)
+The [task-only Flash rendering decision](adr/0072-task-only-flash-rendering.md)
 separates the SRAM ownership wrapper from two borrowed-buffer rendering functions.
 A distinct `.flash.graphrender` RX/non-writable span follows the pinned fonts in
 the same second loader mapping. The auditor accepts exactly `native_surface.paint`
@@ -338,7 +338,7 @@ exclusion protocol remain unqualified; this change does not permit rendering
 while its mapping is unavailable. Fixed font stack/library SRAM remains reserved
 while idle. That stage changed placement before adding the association below.
 
-The [anchored group-ruby decision](adr/0052-anchored-group-ruby.md) adds a shared
+The [anchored group-ruby decision](adr/0073-anchored-group-ruby.md) adds a shared
 allocation-free planner taking explicit body/ruby UTF-8 byte ranges. It validates
 sorted/disjoint body ranges, contiguous complete ruby coverage, whole cluster
 endpoints and supported run order/direction. A returned plan owns its logical
@@ -383,7 +383,7 @@ separately.
 
 ## Runtime text follow-up
 
-[ADR 0053](adr/0053-runtime-text-context.md) supersedes the preceding build-time
+[ADR 0074](adr/0074-runtime-text-context.md) supersedes the preceding build-time
 map/source boundary. The native fixture now copies bounded caller text and
 annotations into one PSRAM archive context, builds source maps at runtime, and
 checks revision/content/map metadata against a worker source echo before drawing.
@@ -429,7 +429,7 @@ This preview is a host reference, not an LCD capture.
 
 ## Demand-owned queue payload follow-up
 
-[ADR 0054](adr/0054-demand-owned-font-queue-storage.md) moves the single-flight
+[ADR 0075](adr/0075-demand-owned-font-queue-storage.md) moves the single-flight
 Request/Reply payload copies into the task-owned archive. Channel descriptors
 and atomics remain SRAM; binding precedes admission and detachment follows
 terminal ACK, worker cleanup and reap. Both endpoint tasks use CPU0. A queue's
