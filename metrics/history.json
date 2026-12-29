@@ -20774,14 +20774,14 @@
   {
     "schemaVersion": 1,
     "date": "2026-12-29",
-    "measuredAt": "2026-12-29T01:30:39.633673+00:00",
+    "measuredAt": "2026-12-29T04:09:11.605863+00:00",
     "project": "nihos",
-    "commit": "b0e1fd05b546c76a0a21d2354fbf2b3b09d1f008",
+    "commit": "c7eedf5b183ce5393ac8e6472ea3dc9e98d91446",
     "workingTreeDirty": false,
-    "sourceTreeSha256": "166a0e88ade8a0b4387bd2fe4a4c01915556c2ecf302a65ad986c08d04091bc3",
+    "sourceTreeSha256": "872f813b74e42cbc37dc98b30b251eae517677c19614a384ad237a37cea5f853",
     "code": {
-      "implementation": 91959,
-      "tests": 52926,
+      "implementation": 92095,
+      "tests": 53050,
       "tooling": 32550,
       "probes": 19849,
       "vendored": 723,
@@ -20789,8 +20789,8 @@
     },
     "byLanguage": {
       "Zig": {
-        "implementation": 84201,
-        "tests": 41097,
+        "implementation": 84337,
+        "tests": 41221,
         "tooling": 2035,
         "probes": 5869,
         "vendored": 0,
@@ -20887,8 +20887,8 @@
         "generated": 0
       },
       "src": {
-        "implementation": 90010,
-        "tests": 41223,
+        "implementation": 90146,
+        "tests": 41347,
         "tooling": 0,
         "probes": 0,
         "vendored": 0,
@@ -21498,7 +21498,7 @@
         "src/xy/render_session.zig": "1def1746efc8eb2ac7c38cef7cd2252668d048dd728ab7302e43c2ffc61caf7b",
         "src/xy/scheme_bridge.zig": "4874c4e3696b17f33e01b739d4ff68eef8eb489f6f72a3950e79e6be61dfaece",
         "src/xy/scheme_decimal.zig": "8682778ff3768736c0fc9f949af3b13214adb5d90942b139a701cfcf6f50024e",
-        "src/xy/scheme_runtime.zig": "61dc71d4bbdec5d2ad2b1dd3a9f35f42fa670bb1b7c4829cb5cfcd8af853454b",
+        "src/xy/scheme_runtime.zig": "f721c9bca8dfa3d57cc4a54ded4771d8cf0d217af04556bb20e8eae4bab5eb93",
         "src/xy/scratch.zig": "d62f9964be958ce5350240edf2c5b8caceeec3784625542480d06023da087865",
         "src/xy/soft_keyboard.zig": "19b2c16b30a3a9f7b40a6067e4e0f87afc97b23c6ba42d90ff0e58193794047c",
         "src/xy/ssh_entropy.zig": "4e5d59cecb8357931d0d950aaff85e90b1e65c234e1b12710a814a846b445954",
@@ -21516,9 +21516,9 @@
         "src/xy/view_config.zig": "07e6ed3cd764938221b2f57b4c88ce8c58e9551f5577554301a473ffd4224513"
       },
       "lines": {
-        "covered": 18695,
-        "count": 19943,
-        "percent": 93.7421651707366
+        "covered": 18805,
+        "count": 20053,
+        "percent": 93.77649229541714
       },
       "files": {
         "src/app/animation.zig": {
@@ -22234,8 +22234,8 @@
           "count": 60
         },
         "src/xy/scheme_runtime.zig": {
-          "covered": 3088,
-          "count": 3282
+          "covered": 3198,
+          "count": 3392
         },
         "src/xy/scratch.zig": {
           "covered": 725,
