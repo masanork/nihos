@@ -52,12 +52,12 @@ pub fn Session(comptime Workspace: type) type {
                 return self.ws.doc.slice();
             }
             pub fn saveDocument(self: *@This(), name: []const u8) scheme.Error!void {
-                try self.storage_client.save(name, self.ws.doc.slice());
+                const payload = try scheme.storage.encodeDocument(&self.ws.doc, self.load_scratch);
+                try self.storage_client.save(name, payload);
             }
             pub fn loadDocument(self: *@This(), name: []const u8) scheme.Error!void {
                 const text = try self.storage_client.load(name, self.load_scratch);
-                self.ws.doc.clear();
-                self.ws.doc.insertUtf8(text) catch return error.EditorFailure;
+                try scheme.storage.decodeDocument(text, &self.ws.doc);
             }
             pub fn storageCall(self: *@This(), request: scheme.storage.Request, output: []u8) scheme.Error![]const u8 {
                 return self.storage_client.call(request, output);
@@ -284,4 +284,68 @@ test "native callback cannot overwrite live rollback state" {
     try std.testing.expectEqual(@as(usize, 1), host.calls);
     try std.testing.expectEqual(@as(u32, 123456), live.candidate.steps);
     try std.testing.expectEqualStrings("42", try live.run(&ws, "42", false, &out));
+}
+
+test "buffer/save! and buffer/load! round-trip ruby annotations through live workspace" {
+    const MemStore = struct {
+        buf: [512]u8 = @splat(0),
+        len: usize = 0,
+        fn call(ctx: ?*anyopaque, req: scheme.storage.Request, out: []u8) scheme.storage.Error![]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            switch (req.operation) {
+                .begin, .sync, .rollback, .close => return out[0..0],
+                .open => return std.fmt.bufPrint(out, "1", .{}) catch return error.StorageFailed,
+                .resize => {
+                    if (req.offset > self.buf.len) return error.StorageLimit;
+                    self.len = req.offset;
+                    return out[0..0];
+                },
+                .write => {
+                    const end = req.offset + req.text.len;
+                    if (end > self.buf.len) return error.StorageLimit;
+                    @memcpy(self.buf[req.offset..end], req.text);
+                    if (end > self.len) self.len = end;
+                    return out[0..0];
+                },
+                .stat => return std.fmt.bufPrint(out, "{d}", .{self.len}) catch return error.StorageFailed,
+                .read => {
+                    const start: usize = req.offset;
+                    const count: usize = req.count;
+                    if (start + count > self.len) return error.StorageFailed;
+                    var pos: usize = 0;
+                    out[pos] = '(';
+                    pos += 1;
+                    for (self.buf[start .. start + count], 0..) |byte, idx| {
+                        if (idx > 0) {
+                            out[pos] = ' ';
+                            pos += 1;
+                        }
+                        const digits = std.fmt.bufPrint(out[pos..], "{d}", .{byte}) catch return error.StorageFailed;
+                        pos += digits.len;
+                    }
+                    out[pos] = ')';
+                    pos += 1;
+                    return out[0..pos];
+                },
+                else => return error.StorageFailed,
+            }
+        }
+    };
+    var store = MemStore{};
+    var live: Session(TestWorkspace) = undefined;
+    live.init();
+    live.storage_client = .{ .provider = .{ .context = &store, .call = MemStore.call } };
+    var ws = TestWorkspace{};
+    var out: [256]u8 = undefined;
+    try ws.doc.insertUtf8("漢字テスト");
+    try ws.doc.addRuby(0, 6, "かんじ");
+    try std.testing.expectEqualStrings("#t", try live.run(&ws, "(buffer/save! \"ruby.txt\")", false, &out));
+    ws.doc.clear();
+    try std.testing.expectEqual(@as(u32, 0), ws.doc.ruby_count);
+    try std.testing.expectEqualStrings("#t", try live.run(&ws, "(buffer/load! \"ruby.txt\")", false, &out));
+    try std.testing.expectEqualStrings("漢字テスト", ws.doc.slice());
+    try std.testing.expectEqual(@as(u32, 1), ws.doc.ruby_count);
+    try std.testing.expectEqual(@as(u32, 0), ws.doc.ruby_spans[0].base_start);
+    try std.testing.expectEqual(@as(u32, 6), ws.doc.ruby_spans[0].base_end);
+    try std.testing.expectEqualStrings("かんじ", ws.doc.ruby_arena[ws.doc.ruby_spans[0].ruby_start..ws.doc.ruby_spans[0].ruby_end]);
 }

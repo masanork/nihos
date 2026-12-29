@@ -49,7 +49,7 @@ GCはcurrent・retained root・pinから到達可能なpageを保護する。
 
 `buffer/save!`は本文を256-byte以下のchunkでstagingし、syncまで完了する。失敗時はrollbackする。
 `buffer/load!`は全byteとUTF-8を確認してから本文を置き換え、undo履歴を破棄する。
-ruby属性の保存は未対応。Scheme評価エラーでVM/文書を戻しても、先に成功した永続commitは戻さない。
+ruby属性がない本文は従来どおり生UTF-8で保存し、ruby属性がある本文は先頭ヘッダ（`0x1e`＋`NIHOS-XY-RUBY-1`）付きのUTF-8形式で同一ファイルへ原子保存・復元する。不正・容量超過のruby情報は読込み前に拒否し既存本文を変更しない。Scheme評価エラーでVM/文書を戻しても、先に成功した永続commitは戻さない。
 
 ## Scheme入口
 
