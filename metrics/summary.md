@@ -2,8 +2,8 @@
 
 | Physical source lines | nihos |
 |---|---:|
-| implementation | 92,323 |
-| tests | 53,156 |
+| implementation | 92,440 |
+| tests | 53,270 |
 | tooling | 32,550 |
 | probes | 19,849 |
 | vendored | 723 |
@@ -13,8 +13,8 @@ Physical lines include comments and blanks. Test-code volume is not execution co
 
 ## nihos
 
-Commit: `794040833a91225fa501d5ea272d5af438a6ffde`; working tree dirty: `False`; UTC: 2026-12-29T05:25:59.780964+00:00.
-Measured source fingerprint: `1e54cb16c3a0afe56ffef023aa0f56ea96a8d90e7b63a580df4e41a3c9728d17`.
+Commit: `87dcfde29ed4d8b889647077dbf1d54b1ffce905`; working tree dirty: `False`; UTC: 2026-12-29T10:14:05.493392+00:00.
+Measured source fingerprint: `568dbae3eac5e59fad80a402d7d735e9a70afbeb633bf1ed0e110966d3ae3a23`.
 
 | Area | Implementation | Tests | Tooling |
 |---|---:|---:|---:|
@@ -22,11 +22,11 @@ Measured source fingerprint: `1e54cb16c3a0afe56ffef023aa0f56ea96a8d90e7b63a580df
 | compat | 996 | 0 | 0 |
 | include | 953 | 0 | 0 |
 | probes | 0 | 0 | 0 |
-| src | 90,374 | 41,453 | 0 |
+| src | 90,491 | 41,567 | 0 |
 | third_party | 0 | 0 | 0 |
 | tools | 0 | 11,703 | 32,202 |
 
-Host Zig emitted implementation line coverage: **93.8% (18980/20230)**.
+Host Zig emitted implementation line coverage: **93.8% (19062/20316)**.
 185 files represented; 414 src/ files unrepresented.
 Only DWARF lines emitted in the Debug host test binary are in the denominator.
 Uncompiled functions/files, C/assembly, emulator and physical-device execution are outside this percentage.
