@@ -22689,14 +22689,14 @@
   {
     "schemaVersion": 1,
     "date": "2026-12-30",
-    "measuredAt": "2026-12-30T00:11:59.172982+00:00",
+    "measuredAt": "2026-12-30T03:03:24.756803+00:00",
     "project": "nihos",
-    "commit": "7d036f19dd7622f98390a44f25b880ded9223462",
+    "commit": "a6fd226673615a1c6c7247bfd31af5e84ff7e098",
     "workingTreeDirty": false,
-    "sourceTreeSha256": "05e49a959a2e3a3f6f1006bb31244ea09adf248013dd03fc5925370aeb6b420f",
+    "sourceTreeSha256": "601691d89a832ae8ec6825f7cbf35f75888ec472c6145680e1853302252325b6",
     "code": {
-      "implementation": 92900,
-      "tests": 53341,
+      "implementation": 93692,
+      "tests": 53714,
       "tooling": 32552,
       "probes": 19849,
       "vendored": 723,
@@ -22704,8 +22704,8 @@
     },
     "byLanguage": {
       "Zig": {
-        "implementation": 85142,
-        "tests": 41509,
+        "implementation": 85934,
+        "tests": 41882,
         "tooling": 2035,
         "probes": 5869,
         "vendored": 0,
@@ -22802,8 +22802,8 @@
         "generated": 0
       },
       "src": {
-        "implementation": 90951,
-        "tests": 41635,
+        "implementation": 91743,
+        "tests": 42008,
         "tooling": 0,
         "probes": 0,
         "vendored": 0,
@@ -23115,12 +23115,12 @@
         "src/net/hosted_split_udp_owner_test.zig": "42fc63018d820c28a83ce3b8133725dab8f71cf9ce9ef40ebaa8f9a6d815ab06",
         "src/net/hosted_split_udp_probe.zig": "72d72a0a044bb7184005fa8c57c6b39dd249194dcd4aa4280e67775a5f039c55",
         "src/net/hosted_split_udp_probe_test.zig": "af41aa33c06c95f43d903c56cc503f5f3ce6b059c181b32070f0d95b9429d534",
-        "src/net/hosted_station.zig": "a8855b59709b9a40f936d84e272376f8082ae3bb41692bca79984135332bbd3e",
+        "src/net/hosted_station.zig": "58b9e8743e0017e30a524c77edef1ee96dc0875b071af15c18028873e97d7642",
         "src/net/hosted_tcp_owner.zig": "4fc6d2e84094b420e9233a3ebb352e24b40e4b2bc8b13419dc708533d214902b",
         "src/net/hosted_tcp_rx.zig": "8ad3a661939f146d1a78ffef89a1f79966b8412236463512d4dc80ee1f8905cf",
         "src/net/hosted_tcp_service.zig": "0b86de7d0fd6e0cc765c195f070fafad4a1ff411c44c27f8fe717c9d00dcf89f",
         "src/net/hosted_tcp_station.zig": "5e936f82b1e5b7b05dac6de8aa7da5f57b9eb4dcbbb5f0ea2c46b16db0a29022",
-        "src/net/hosted_test.zig": "adf5acc4f64ae254a0e2a1903900e5960ea087cdccd5ece3b85d0aed089d5129",
+        "src/net/hosted_test.zig": "768421f884dd07c27042dc471b1d5bb2ed97b34b189e95257a7b93b66d5b606f",
         "src/net/hosted_tx_plan.zig": "5631ab82c6a69859b817ea3ad40751c1b43fa665cdd513aa4863966ac98e5037",
         "src/net/hosted_tx_plan_test.zig": "1ca2cee6c3484417c3849815517d8e858b3ddf3415b92cc2aee648dad20b456a",
         "src/net/hosted_tx_staging.zig": "4ac9fa6d1bfe613dcd270e1cc243ad2dbf1fb680a2d05bae7029f7866a11e1c3",
@@ -23241,10 +23241,10 @@
         "src/platform/native/hosted_long_storage.zig": "2aabaa60fdbdbb6fb3ecc9d4424389481b18b7b2fc6cab4a2ab5050e40e5ef4e",
         "src/platform/native/keypad_display.zig": "085f097f397fbe1eece8b85ff24bd74450f5c059fae861de1e4ca9bc3e053017",
         "src/platform/native/keypad_probe.zig": "c565fe8d6a96166de4d372f537f2e053e1b50a2ac8b4b90d762221889a309f7e",
-        "src/platform/native/main.zig": "8d1118c5a009eda0bcd447e08f2770819b73fcc4f020bf1d9d74deb0141ed64a",
+        "src/platform/native/main.zig": "bc15b9fcd44cfdc4ecb5cd0174f9863c6ab8d831ad7920b424c519ca23484471",
         "src/platform/native/memory.zig": "f0851f26c5d98c8b1efa53854aa6de020a5eeb0802cd0dbf62820fa8f569eb95",
         "src/platform/native/microphone_probe.zig": "e9f67b35914b9863aaaac4cbca1d29f3ced895c97b58acfc554ca49d09db913f",
-        "src/platform/native/network_service.zig": "579285340b17eaf5de0145d078cd925809b0788f411550199106c7be987a2e66",
+        "src/platform/native/network_service.zig": "853ab0a2c6bf17ff7ed2296847c294545213af7d028039449ad87aa7781d01a7",
         "src/platform/native/normal_fs.zig": "55d2927afbaa1995e3a47aee65ac509d0d3080e5dbc9bad2292a4bd9ab42915d",
         "src/platform/native/normal_fs_abi.zig": "debb0c25261589277d0bdf551ba822f4bd4ba5286cbb132f2d7e33a0d212003a",
         "src/platform/native/normal_fs_test_hooks.zig": "1878f547baeb912849944b2c938bfb9b912d83c6a6b2872eee9882d274230c31",
@@ -23400,9 +23400,9 @@
         "src/xy/learning_session.zig": "e1ca51b7e6e0908cdca235a0b30b3180cb8c7aaf622b9b72d2cfd5eb14101679",
         "src/xy/learning_view.zig": "45b27376565971e8220e98f929c268f96d2d7dde67dfbd14c9930e2760aebbb5",
         "src/xy/live_workspace.zig": "21824a6eae10686cfc3b0bc6eb22e1653d5389bb12889c3dafa3d50d27a10443",
-        "src/xy/native_reading.zig": "6b26b31e062be072fc737f7f365f657affcaf03bf7406a01d4a8489a4fe3023d",
+        "src/xy/native_reading.zig": "1833dcbfc85a3d49e90117e4e2cccec7984e91745dfbe6ea59019d04cb84c940",
         "src/xy/native_render_entry.zig": "a3449603602d5a459feb6e61a658c73395b12f8cf115914318563e0e265703a0",
-        "src/xy/navigation.zig": "16f904d0c254ee62ea5c37c50295e3481daff5c6a194f5601e190e6da75f4082",
+        "src/xy/navigation.zig": "12f043a952e5fd9256fda77cb54b927cb44baad38b7913e0fd739f5069822e35",
         "src/xy/paged_conversion.zig": "6c7bbc1d9c27c8b900d23a590567b8ff1fd054a8b3d102c10268aab807580974",
         "src/xy/plot_config.zig": "a0390b078127139a6bf7b94ee726116ed42a6f7926442e97a2399fda9d66bbce",
         "src/xy/presentation.zig": "bb8ee97b794e3fbf3083ee39a907654b12c5716872270eda3778ad41f1efa268",
@@ -23414,7 +23414,7 @@
         "src/xy/scheme_bridge.zig": "4874c4e3696b17f33e01b739d4ff68eef8eb489f6f72a3950e79e6be61dfaece",
         "src/xy/scheme_decimal.zig": "8682778ff3768736c0fc9f949af3b13214adb5d90942b139a701cfcf6f50024e",
         "src/xy/scheme_runtime.zig": "d3d226f0ced1419b2098bc52f8a38199bb38eee34cee2a78fcb69ae21b4a22c8",
-        "src/xy/scratch.zig": "6ea99c6791ec958efbacaddd40864e3706914ca005caeeb6453c93d2bacee3f7",
+        "src/xy/scratch.zig": "1f02dbf9f0ff1038a96fadb99bb6927a73e8c78498450395040735919656f240",
         "src/xy/soft_keyboard.zig": "19b2c16b30a3a9f7b40a6067e4e0f87afc97b23c6ba42d90ff0e58193794047c",
         "src/xy/ssh_entropy.zig": "4e5d59cecb8357931d0d950aaff85e90b1e65c234e1b12710a814a846b445954",
         "src/xy/ssh_entropy_session.zig": "f4db9405b2d24942cf29a96219eb83be272002165a8cf853e415e16ab48be2ad",
@@ -23431,9 +23431,9 @@
         "src/xy/view_config.zig": "07e6ed3cd764938221b2f57b4c88ce8c58e9551f5577554301a473ffd4224513"
       },
       "lines": {
-        "covered": 19419,
-        "count": 20682,
-        "percent": 93.89324049898462
+        "covered": 19749,
+        "count": 21053,
+        "percent": 93.80610839310312
       },
       "files": {
         "src/app/animation.zig": {
@@ -23865,8 +23865,8 @@
           "count": 11
         },
         "src/net/hosted_station.zig": {
-          "covered": 267,
-          "count": 280
+          "covered": 501,
+          "count": 542
         },
         "src/net/hosted_tx_plan.zig": {
           "covered": 6,
@@ -24133,8 +24133,8 @@
           "count": 158
         },
         "src/xy/navigation.zig": {
-          "covered": 135,
-          "count": 208
+          "covered": 154,
+          "count": 227
         },
         "src/xy/paged_conversion.zig": {
           "covered": 36,
@@ -24153,8 +24153,8 @@
           "count": 3888
         },
         "src/xy/scratch.zig": {
-          "covered": 725,
-          "count": 821
+          "covered": 802,
+          "count": 911
         },
         "src/xy/soft_keyboard.zig": {
           "covered": 95,
