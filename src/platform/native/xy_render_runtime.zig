@@ -32,6 +32,9 @@ const label_5 linksection(console.scratch.scheme.data_section) = "xy / system [r
 const label_6 linksection(console.scratch.scheme.data_section) = "SSH / ".*;
 const label_7 linksection(console.scratch.scheme.data_section) = "xy / ".*;
 const label_8 linksection(console.scratch.scheme.data_section) = "xy / [saved]".*;
+const label_9 linksection(console.scratch.scheme.data_section) = "Home | ファイル | 保存 | [かな]  ".*;
+const label_10 linksection(console.scratch.scheme.data_section) = "Home | ファイル | 保存 | [英]  ".*;
+const label_11 linksection(console.scratch.scheme.data_section) = "*scratch*".*;
 pub noinline fn draw(model: *console.scratch.Model, frame: []u8) linksection(section) bool {
     if (frame.len != frame_bytes) return false;
     if (lease == null) {
@@ -56,8 +59,28 @@ pub noinline fn draw(model: *console.scratch.Model, frame: []u8) linksection(sec
     var status: [384]u8 = @splat(0);
     var length: usize = 0;
     const terminal_mode = experimental_tcp and model.terminal != null;
-    const named_doc = !terminal_mode and model.mode == .edit and model.status != .scheme_error and model.status != .scheme_result and model.nav.doc_name_len > 0;
-    if (named_doc) {
+    const edit_bar = !terminal_mode and model.mode == .edit and model.nav.screen == .document and model.status != .scheme_error and model.status != .scheme_result;
+    if (edit_bar) {
+        const bar_prefix = if (model.ime.mode != .direct) &label_9 else &label_10;
+        @memcpy(status[0..bar_prefix.len], bar_prefix);
+        length = bar_prefix.len;
+        const name = if (model.nav.doc_name_len > 0) model.nav.docNameSlice() else &label_11;
+        const name_copy = @min(name.len, status.len - length);
+        @memcpy(status[length..][0..name_copy], name[0..name_copy]);
+        length += name_copy;
+        if (model.nav.doc_dirty and status.len - length >= 2) {
+            @memcpy(status[length..][0..2], " *");
+            length += 2;
+        }
+        const extra = model.statusText();
+        if (extra.len > 0 and status.len - length > 1) {
+            const copy_len = @min(extra.len, status.len - length - 1);
+            status[length] = ' ';
+            length += 1;
+            @memcpy(status[length..][0..copy_len], extra[0..copy_len]);
+            length += copy_len;
+        }
+    } else if (!terminal_mode and model.mode == .edit and model.status != .scheme_error and model.status != .scheme_result and model.nav.doc_name_len > 0) {
         const doc_name = model.nav.docNameSlice();
         var ascii = true;
         for (doc_name) |b| if (b < 32 or b >= 127) {
@@ -104,7 +127,7 @@ pub noinline fn draw(model: *console.scratch.Model, frame: []u8) linksection(sec
         text = text[offset..];
     }
     const annotated = model.mode != .help and model.mode != .system;
-    var request = protocol.Request{ .learning = model.learning, .navigation = if (model.nav.screen != .document) &model.nav else null, .workspace = bytes.ptr, .frame = completed.ptr, .frame_length = completed.len, .config = &model.vm.view, .text = text.ptr, .text_length = text.len, .cursor = if (model.mode == .help or model.mode == .system) 0 else model.doc.cursor, .status = &status, .status_length = length, .show_cursor = if (model.mode == .edit or model.mode == .command) 1 else 0, .reserved_bottom_px = if (model.softKeyboardVisible()) @intCast(console.scratch.soft_keyboard.geometry(model.touchOrientation()).keyboardHeight()) else 0, .portrait = @intFromBool(model.portrait_touch), .keyboard = if (!model.softKeyboardVisible()) 0 else if (model.soft_keyboard_state.symbols) (if (model.soft_keyboard_state.shift) 4 else 3) else if (model.soft_keyboard_state.shift) 2 else 1, .ruby_text = &model.doc.ruby_arena, .ruby_text_length = if (annotated) model.doc.ruby_bytes_used else 0, .ruby_spans = &model.doc.ruby_spans, .ruby_count = if (annotated) model.doc.ruby_count else 0 };
+    var request = protocol.Request{ .learning = model.learning, .navigation = if (model.nav.screen != .document) &model.nav else null, .workspace = bytes.ptr, .frame = completed.ptr, .frame_length = completed.len, .config = &model.vm.view, .text = text.ptr, .text_length = text.len, .cursor = if (model.mode == .help or model.mode == .system) 0 else model.doc.cursor, .status = &status, .status_length = length, .show_cursor = if (model.mode == .edit or model.mode == .command) 1 else 0, .reserved_bottom_px = if (model.softKeyboardVisible()) @intCast(console.scratch.soft_keyboard.geometry(model.touchOrientation()).keyboardHeight()) else 0, .portrait = @intFromBool(model.portrait_touch), .keyboard = if (!model.softKeyboardVisible()) 0 else if (model.soft_keyboard_state.symbols) (if (model.soft_keyboard_state.shift) 4 else 3) else if (model.soft_keyboard_state.shift) 2 else 1, .ruby_text = &model.doc.ruby_arena, .ruby_text_length = if (annotated) model.doc.ruby_bytes_used else 0, .ruby_spans = &model.doc.ruby_spans, .ruby_count = if (annotated) model.doc.ruby_count else 0, .ime_active = @intFromBool(model.ime.mode != .direct), .touch_map = if (model.nav.screen == .document and model.mode == .edit) &model.touch_map else null };
     var candidates: [8]protocol.ImeCandidate = undefined;
     if (!terminal_mode and model.mode == .edit and model.doc.preedit.len != 0) {
         const preedit = model.doc.preedit.slice();

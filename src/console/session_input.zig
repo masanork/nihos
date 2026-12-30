@@ -3,7 +3,7 @@ const std = @import("std");
 pub const ui_section = if (@import("builtin").os.tag == .freestanding) ".flash.rodata.display" else if (@import("builtin").object_format == .macho) "__TEXT,__const" else ".rodata";
 const shifted_digits linksection(ui_section) = "!@#$%^&*()".*;
 const plain_digits linksection(ui_section) = "1234567890".*;
-pub const Key = union(enum) { text: u8, enter, backspace, left, right, up, down, escape, cancel, eof, clear, undo };
+pub const Key = union(enum) { text: u8, enter, backspace, left, right, up, down, escape, cancel, eof, clear, undo, ime_toggle };
 
 /// C transports return -1 when empty, otherwise a byte. Validate the foreign
 /// integer before crossing the byte boundary and preserve its high bit.
@@ -25,6 +25,7 @@ pub const Hid = struct {
             0x07 => .eof,
             0x0f => .clear,
             0x1d => .undo,
+            0x2c, 0x31 => .ime_toggle,
             else => null,
         };
         const shift = modifiers & 0x22 != 0;
@@ -50,6 +51,7 @@ pub const Hid = struct {
             0x50 => .left,
             0x51 => .down,
             0x52 => .up,
+            0x88, 0x90, 0x91 => .ime_toggle,
             else => null,
         };
     }
@@ -113,6 +115,7 @@ pub const Serial = struct {
             4 => .eof,
             12 => .clear,
             26 => .undo,
+            0, 28 => .ime_toggle,
             32...126 => .{ .text = byte },
             else => null,
         };
@@ -147,5 +150,13 @@ test "HID supports ASCII, Shift, Caps Lock and editing controls" {
     try std.testing.expectEqual(@as(u8, '!'), hid.feed(2, 30).?.text);
     try std.testing.expectEqual(Key.cancel, hid.feed(1, 6).?);
     try std.testing.expectEqual(Key.backspace, hid.feed(0, 0x2a).?);
+    try std.testing.expectEqual(Key.ime_toggle, hid.feed(1, 0x2c).?);
+    try std.testing.expectEqual(Key.ime_toggle, hid.feed(0x10, 0x31).?);
+    try std.testing.expectEqual(Key.ime_toggle, hid.feed(0, 0x88).?);
+    try std.testing.expectEqual(Key.ime_toggle, hid.feed(0, 0x90).?);
+    try std.testing.expectEqual(Key.ime_toggle, hid.feed(0, 0x91).?);
     try std.testing.expect(hid.feed(4, 4) == null);
+    var serial = Serial{};
+    try std.testing.expectEqual(Key.ime_toggle, serial.feed(0, 0).?);
+    try std.testing.expectEqual(Key.ime_toggle, serial.feed(28, 1).?);
 }

@@ -36,6 +36,7 @@ pub const Action = union(enum) {
     dismiss,
     shift,
     symbols,
+    ime_toggle,
     left,
     right,
 };
@@ -60,6 +61,7 @@ pub const label_shift: u8 = 1;
 pub const label_symbols: u8 = 2;
 pub const label_left: u8 = 3;
 pub const label_right: u8 = 4;
+pub const label_ime: u8 = 5;
 pub const State = struct { symbols: bool = false, shift: bool = false };
 pub const Orientation = enum { portrait, landscape };
 pub const Geometry = struct {
@@ -137,7 +139,8 @@ pub fn layoutIn(buffer: []KeyRect, state: State, orientation: Orientation) []Key
     push(buffer, &count, .{ .x = 0, .y = y, .w = unit, .h = g.row_height, .action = .escape, .label = label_escape });
     push(buffer, &count, .{ .x = unit, .y = y, .w = unit, .h = g.row_height, .action = .shift, .label = label_shift });
     push(buffer, &count, .{ .x = unit * 2, .y = y, .w = unit, .h = g.row_height, .action = .symbols, .label = label_symbols });
-    push(buffer, &count, .{ .x = unit * 3, .y = y, .w = unit * 3, .h = g.row_height, .action = .{ .char = ' ' }, .label = label_space });
+    push(buffer, &count, .{ .x = unit * 3, .y = y, .w = unit, .h = g.row_height, .action = .ime_toggle, .label = label_ime });
+    push(buffer, &count, .{ .x = unit * 4, .y = y, .w = unit * 2, .h = g.row_height, .action = .{ .char = ' ' }, .label = label_space });
     push(buffer, &count, .{ .x = unit * 6, .y = y, .w = unit, .h = g.row_height, .action = .left, .label = label_left });
     push(buffer, &count, .{ .x = unit * 7, .y = y, .w = unit, .h = g.row_height, .action = .right, .label = label_right });
     push(buffer, &count, .{ .x = unit * 8, .y = y, .w = unit, .h = g.row_height, .action = .enter, .label = label_enter });
@@ -247,7 +250,7 @@ pub fn defaultOrientation(physical_keyboard: bool) Orientation {
 test "layout covers the dock with letter rows and a bottom row" {
     var rects: [max_keys]KeyRect = undefined;
     const keys = layout(&rects);
-    try std.testing.expectEqual(@as(usize, 10 + 9 + 7 + 1 + 8), keys.len);
+    try std.testing.expectEqual(@as(usize, 10 + 9 + 7 + 1 + 9), keys.len);
     try std.testing.expectEqual(@as(u8, 'q'), keys[0].label);
     try std.testing.expectEqual(@as(u32, top), keys[0].y);
     // Every key stays inside the docked area.
@@ -260,6 +263,8 @@ test "layout covers the dock with letter rows and a bottom row" {
 test "keyAt maps touches to the same bytes a HID keyboard sends" {
     try std.testing.expectEqual(Action{ .char = 'q' }, keyAt(10, top + 10).?);
     try std.testing.expectEqual(Action{ .char = ' ' }, keyAt(space_width / 2, top + 3 * row_height + 10).?);
+    try std.testing.expectEqual(Action.ime_toggle, keyAt((space_width / 10) * 3 + 10, top + 3 * row_height + 10).?);
+    try std.testing.expectEqual(Action.ime_toggle, keyAtIn((geometry(.portrait).width / 10) * 3 + 10, geometry(.portrait).top() + 3 * geometry(.portrait).row_height + 10, .{}, .portrait).?);
     try std.testing.expectEqual(Action.backspace, keyAt(space_width - 10, top + 2 * row_height + 10).?);
     try std.testing.expectEqual(Action.enter, keyAt(space_width / 10 * 8 + 10, top + 3 * row_height + 10).?);
     try std.testing.expectEqual(Action.dismiss, keyAt(space_width - 10, top + 3 * row_height + 10).?);

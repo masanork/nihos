@@ -79,11 +79,16 @@ test "inline IME renders without mutating document in horizontal and vertical vi
         .{ .text = "幹事", .length = "幹事".len },
     };
     var request = protocol.Request{ .workspace = instance, .frame = pixels.ptr, .frame_length = pixels.len, .config = &config, .text = text.ptr, .text_length = text.len, .cursor = "日本".len, .status = "", .status_length = 0, .show_cursor = 1 };
+    var touch_map = protocol.TouchMap{};
     for (0..2) |axis| {
         config.style.axis = @intCast(axis);
         request.preedit_length = 0;
         request.candidate_count = 0;
+        request.touch_map = &touch_map;
         try instance.render(&request);
+        try std.testing.expectEqual(@as(u8, 1), touch_map.valid);
+        try std.testing.expect(touch_map.glyph_count >= 3);
+        try std.testing.expectEqual(@as(u8, @intCast(axis)), touch_map.axis);
         const plain_hash = std.hash.Wyhash.hash(0, pixels);
         request.preedit = preedit;
         request.preedit_length = preedit.len;
@@ -93,6 +98,8 @@ test "inline IME renders without mutating document in horizontal and vertical vi
         request.candidates = &candidates;
         request.candidate_count = candidates.len;
         try instance.render(&request);
+        try std.testing.expectEqual(@as(u8, candidates.len), touch_map.popup_count);
+        try std.testing.expect(touch_map.popup_row_h == 28);
         const first_hash = std.hash.Wyhash.hash(0, pixels);
         try std.testing.expect(first_hash != composed_hash);
         request.candidate_selected = 1;

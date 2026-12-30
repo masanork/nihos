@@ -7,7 +7,7 @@ pub const scheme = @import("scheme_runtime.zig");
 pub const document = @import("document.zig");
 // Immutable presentation text follows the existing diagnostic font placement;
 // host targets retain their ordinary read-only segment.
-pub const help_text linksection(if (@import("builtin").os.tag == .freestanding) ".flash.rodata.display" else if (@import("builtin").object_format == .macho) "__TEXT,__const" else ".rodata") = "Type directly into *scratch*.\n\nArrows: move   Backspace: delete before\nCtrl-D: delete after   Ctrl-Z: undo\nEsc: minibuffer   Ctrl-C: cancel\n\nMinibuffer: Scheme expression or command\nCommands: files, save, new, log, mem, tasks, undo, forget-undo\nJapanese input: ime toggles romaji input; Space converts\nEval source: eval-buffer   Reset VM: reset-scheme\n\nSave: (buffer/save! \"name\")\nLoad: (buffer/load! \"name\")\nStorage must be available.\n\nEnter or Esc: return to *scratch*".*;
+pub const help_text linksection(if (@import("builtin").os.tag == .freestanding) ".flash.rodata.display" else if (@import("builtin").object_format == .macho) "__TEXT,__const" else ".rodata") = "Type directly into *scratch*.\n\nArrows: move   Backspace: delete before\nCtrl-D: delete after   Ctrl-Z: undo\nEsc: minibuffer   Ctrl-C: cancel\n\nMinibuffer: Scheme expression or command\nCommands: files, save, new, log, mem, tasks, undo, forget-undo\nJapanese input: Ctrl-Space / Ctrl-\\ / JP key toggles; Space converts; 1-8 picks\nStatus bar tap: Home | ファイル | 保存 | [かな]/[英]\nEval source: eval-buffer   Reset VM: reset-scheme\n\nSave: (buffer/save! \"name\")\nLoad: (buffer/load! \"name\")\nStorage must be available.\n\nEnter or Esc: return to *scratch*".*;
 pub const Doc = document.Document(4096, 256, 2048, 1, 64);
 pub const camera = @import("camera.zig");
 pub const card = @import("card.zig");
@@ -148,6 +148,7 @@ pub const Model = struct {
     file_arg: [scheme.storage.max_name_bytes]u8,
     file_arg_len: u8,
     saved_doc_revision: u32,
+    touch_map: @import("render_protocol.zig").TouchMap,
 
     pub fn initInPlace(self: *Model) linksection(scheme.code_section) void {
         @memset(std.mem.asBytes(self), 0);
@@ -683,6 +684,95 @@ pub const Model = struct {
         };
     }
 
+    inline fn toggleIme(self: *Model) void {
+        if (self.ime.mode != .direct) {
+            if (!self.skk_input and self.standard_input.active) {
+                self.standard_input.commit(&self.doc) catch {
+                    self.status = .buffer_full;
+                };
+            } else if (self.skk_input and self.ime.phase != .idle) {
+                self.imeKey('\n');
+            }
+            self.ime.mode = .direct;
+        } else {
+            self.ime.mode = .hiragana;
+        }
+        self.changed();
+    }
+    inline fn selectStandardCandidate(self: *Model, page_index: usize, commit_on_same: bool) bool {
+        if (self.skk_input or !self.standard_input.converting or self.standard_input.focus >= self.standard_input.engine.segment_count) return false;
+        const seg = &self.standard_input.engine.segments[self.standard_input.focus];
+        const first = (@as(usize, seg.selected) / 8) * 8;
+        const target = first + page_index;
+        if (target >= seg.cand_count) return false;
+        const was_same = (seg.selected == target);
+        self.standard_input.selectCandidate(&self.doc, target) catch {
+            self.status = .buffer_full;
+            return true;
+        };
+        if (self.standard_input.engine.segment_count == 1 or (commit_on_same and was_same)) {
+            self.standard_input.commit(&self.doc) catch {
+                self.status = .buffer_full;
+            };
+        }
+        return true;
+    }
+    inline fn touchDocumentOffset(self: *const Model, x: u32, y: u32) u32 {
+        const map = &self.touch_map;
+        if (map.glyph_count == 0) return 0;
+        const body = self.doc.slice();
+        const tx: i32 = @intCast(x);
+        const ty: i32 = @intCast(y);
+        const last = map.glyphs[map.glyph_count - 1];
+        const last_x: i32 = last.x;
+        const last_y: i32 = last.y;
+        const last_w: i32 = last.w;
+        const last_h: i32 = last.h;
+        if (map.axis == 0) {
+            if ((ty >= last_y and ty < last_y + last_h and tx >= last_x + last_w) or ty >= last_y + last_h) {
+                return @min(map.end_byte_offset, self.doc.len);
+            }
+        } else {
+            if ((tx >= last_x and tx < last_x + last_w and ty >= last_y + last_h) or tx < last_x) {
+                return @min(map.end_byte_offset, self.doc.len);
+            }
+        }
+        var best_idx: usize = 0;
+        var best_band: i32 = std.math.maxInt(i32);
+        var best_along: i32 = std.math.maxInt(i32);
+        for (map.glyphs[0..map.glyph_count], 0..) |g, i| {
+            const gx: i32 = g.x;
+            const gy: i32 = g.y;
+            const gw: i32 = g.w;
+            const gh: i32 = g.h;
+            const band: i32 = if (map.axis == 0)
+                (if (ty >= gy and ty < gy + gh) 0 else if (ty < gy) gy - ty else ty - (gy + gh - 1))
+            else
+                (if (tx >= gx and tx < gx + gw) 0 else if (tx < gx) gx - tx else tx - (gx + gw - 1));
+            const along: i32 = if (map.axis == 0)
+                (if (tx >= gx and tx < gx + gw) 0 else if (tx < gx) gx - tx else tx - (gx + gw - 1))
+            else
+                (if (ty >= gy and ty < gy + gh) 0 else if (ty < gy) gy - ty else ty - (gy + gh - 1));
+            if (band < best_band or (band == best_band and along < best_along)) {
+                best_band = band;
+                best_along = along;
+                best_idx = i;
+            }
+        }
+        const best = map.glyphs[best_idx];
+        var offset: u32 = @min(best.byte_offset, self.doc.len);
+        const past_half = if (map.axis == 0)
+            tx >= @as(i32, best.x) + @divTrunc(@as(i32, best.w), 2)
+        else
+            ty >= @as(i32, best.y) + @divTrunc(@as(i32, best.h), 2);
+        if (past_half and offset < body.len) {
+            const next = document.nextClusterEnd(body, offset) catch offset;
+            offset = @min(@as(u32, @intCast(next)), self.doc.len);
+        }
+        if (offset > body.len or !document.isClusterBoundary(body, offset)) return self.doc.cursor;
+        return offset;
+    }
+
     /// Routes one key through the IME while the document is being edited.
     /// Text and Backspace always go through it (direct mode is a plain
     /// passthrough, kana modes convert); Enter, Escape and Cancel only
@@ -691,7 +781,11 @@ pub const Model = struct {
     /// composition, then fall through to their normal handling.
     fn imeRoute(self: *Model, key: input.Key) linksection(scheme.code_section) bool {
         if (self.mode != .edit) return false;
+        if (key == .ime_toggle) return false;
         if (!self.skk_input and self.ime.mode != .direct) {
+            if (self.standard_input.converting and key == .text and key.text >= '1' and key.text <= '8') {
+                if (self.selectStandardCandidate(key.text - '1', false)) return true;
+            }
             if (self.async_ime) |port| {
                 if (port.busy(port.context)) {
                     switch (key) {
@@ -885,6 +979,7 @@ pub const Model = struct {
                 .eof => "\x04",
                 .clear => "\x0c",
                 .undo => "\x1a",
+                .ime_toggle => return,
             };
             if (!port.write(port.context, bytes)) self.status = .buffer_full;
             return;
@@ -1137,6 +1232,7 @@ pub const Model = struct {
             .undo => {
                 self.accept(self.doc.undo());
             },
+            .ime_toggle => self.toggleIme(),
             .escape => {
                 self.mode = .command;
                 self.command_length = 0;
@@ -1271,7 +1367,11 @@ pub const Model = struct {
         const start_x = self.touch_start_x;
         const start_y = self.touch_start_y;
         if (self.touchGesture(x, y)) return;
-        if (tracked and self.touch_moved) return;
+        if (tracked) {
+            const dx = @max(x, start_x) - @min(x, start_x);
+            const dy = @max(y, start_y) - @min(y, start_y);
+            if (self.touch_moved or dx > 24 or dy > 24) return;
+        }
         if (self.softKeyboardVisible()) {
             if (tracked) {
                 const start = soft_keyboard.keyAtIn(start_x, start_y, self.soft_keyboard_state, self.touchOrientation());
@@ -1295,6 +1395,7 @@ pub const Model = struct {
                         self.soft_keyboard_state.shift = false;
                         self.changed();
                     },
+                    .ime_toggle => self.handle(.ime_toggle),
                     .left => self.handle(.left),
                     .right => self.handle(.right),
                     .enter => self.handle(.enter),
@@ -1311,6 +1412,99 @@ pub const Model = struct {
             if (soft_keyboard.containsIn(x, y, self.touchOrientation())) return; // Gaps between keys.
         }
         if (self.terminal != null) return;
+        if (self.nav.screen == .document) {
+            if (self.mode == .help or self.mode == .system) {
+                self.mode = .edit;
+                self.request = .none;
+                self.changed();
+                return;
+            }
+            if (self.mode == .command) {
+                self.mode = .edit;
+                self.changed();
+                return;
+            }
+            if (self.mode == .edit) {
+                // 1. IME candidate popup row tap.
+                if (self.touch_map.valid != 0 and self.touch_map.popup_count > 0) {
+                    const px: i32 = self.touch_map.popup_x;
+                    const py: i32 = self.touch_map.popup_y;
+                    const pw: i32 = self.touch_map.popup_w;
+                    const rh: i32 = self.touch_map.popup_row_h;
+                    const ph: i32 = rh * @as(i32, self.touch_map.popup_count);
+                    const tx: i32 = @intCast(x);
+                    const ty: i32 = @intCast(y);
+                    if (rh > 0 and tx >= px and tx < px + pw and ty >= py and ty < py + ph) {
+                        const row: usize = @intCast(@divTrunc(ty - py, rh));
+                        if (!self.skk_input and self.standard_input.converting) {
+                            _ = self.selectStandardCandidate(row, true);
+                        } else if (self.skk_input and self.ime.phase == .selecting and row < self.ime.candidates.count) {
+                            self.ime.selected_index = @intCast(row);
+                            self.imeKey('\n');
+                        }
+                        self.changed();
+                        return;
+                    }
+                }
+                // 2. Editor status bar 4-zone tap: Home | ファイル | 保存 | [かな]/[英].
+                const width: u32 = if (self.portrait_touch) 720 else 1280;
+                const height: u32 = if (self.portrait_touch) 1280 else 720;
+                const kb_top: u32 = if (self.softKeyboardVisible()) soft_keyboard.geometry(self.touchOrientation()).top() else height;
+                const status_top: u32 = if (self.touch_map.valid != 0 and self.touch_map.status_y > 8) self.touch_map.status_y - 8 else (kb_top -| 48);
+                if (y >= status_top and y < kb_top) {
+                    const slot = @min(@as(u32, 3), (x * 4) / width);
+                    switch (slot) {
+                        0 => {
+                            self.nav.home();
+                            self.changed();
+                        },
+                        1 => {
+                            self.nav.screen = .files;
+                            self.nav.file_delete_confirm = false;
+                            self.nav.file_input_active = false;
+                            self.nav.file_input_invalid = false;
+                            self.nav.file_notice = .none;
+                            self.requestFileAction(.list, "");
+                        },
+                        2 => {
+                            if (self.nav.doc_name_len > 0) {
+                                self.requestFileAction(.save, self.nav.docNameSlice());
+                            } else {
+                                self.nav.screen = .files;
+                                self.nav.file_notice = .none;
+                                self.requestFileAction(.list, "");
+                                self.beginSaveAs();
+                            }
+                        },
+                        3 => self.toggleIme(),
+                    }
+                    return;
+                }
+                // 3. Document body tap: commit active composition or move caret to tapped cluster.
+                if (y < status_top) {
+                    if ((!self.skk_input and self.standard_input.active) or (self.skk_input and self.ime.phase != .idle)) {
+                        if (!self.skk_input) {
+                            self.standard_input.commit(&self.doc) catch {
+                                self.status = .buffer_full;
+                            };
+                        } else {
+                            self.imeKey('\n');
+                        }
+                        self.changed();
+                        return;
+                    }
+                    if (self.touch_map.valid != 0) {
+                        const offset = self.touchDocumentOffset(x, y);
+                        if (offset != self.doc.cursor) {
+                            self.doc.cursor = offset;
+                            self.changed();
+                        }
+                    }
+                    return;
+                }
+            }
+            return;
+        }
         if (self.nav.screen == .wifi and self.private_input == null) {
             if (y >= 215 and y < 275) {
                 const width: u32 = if (self.portrait_touch) 720 else 1280;
@@ -2430,10 +2624,13 @@ test "a physical keyboard hides the soft keyboard and touches fall through" {
     model.initInPlace();
     model.setPhysicalKeyboard(true);
     try std.testing.expect(!model.softKeyboardVisible());
-    // With no keyboard on screen, the same tap is workspace navigation
-    // (a document-screen touch goes home) and types nothing.
+    // With no keyboard on screen, tapping the document body types nothing and
+    // stays in the editor; tapping the status-bar Home slot returns home.
     tapSoftKey(&model, 'x');
     try std.testing.expectEqualStrings("", model.doc.slice());
+    try std.testing.expectEqual(navigation.Screen.document, model.nav.screen);
+    model.touchDown(50, soft_keyboard.space_height - 20);
+    model.touch(50, soft_keyboard.space_height - 20);
     try std.testing.expectEqual(navigation.Screen.home, model.nav.screen);
 
     var detached: Model = undefined;
@@ -3297,4 +3494,91 @@ test "file manager UI lists, saves, loads with ruby, creates new, confirms delet
     model.handle(.{ .text = 'f' });
     try std.testing.expectEqual(navigation.FileListState.unavailable, model.nav.file_list_state);
     try std.testing.expectEqual(navigation.FileNotice.unavailable, model.nav.file_notice);
+}
+
+test "one-action IME toggle, numbered candidate selection, touch caret, and status bar touch" {
+    var model: Model = undefined;
+    model.initInPlace();
+    model.nav.screen = .document;
+    model.portrait_touch = false;
+    try std.testing.expectEqual(ime_omni.InputMode.direct, model.ime.mode);
+
+    // HID Ctrl+Space / Ctrl+\ / JIS Kana toggle IME ON and OFF.
+    model.feedHid(1, 0x2c); // Ctrl+Space
+    try std.testing.expectEqual(ime_omni.InputMode.hiragana, model.ime.mode);
+    typeKeys(&model, "kanji ");
+    try std.testing.expect(model.standard_input.converting);
+    try std.testing.expect(model.standard_input.engine.segments[0].cand_count >= 2);
+
+    // Pressing '2' selects the 2nd candidate and commits single-segment conversion.
+    model.handle(.{ .text = '2' });
+    try std.testing.expect(!model.standard_input.active);
+    try std.testing.expect(model.doc.slice().len > 0);
+
+    // Toggling IME OFF commits any pending preedit instead of discarding it.
+    typeKeys(&model, "ai");
+    try std.testing.expect(model.standard_input.active);
+    model.feedSerial(28, 0); // Ctrl+\
+    try std.testing.expectEqual(ime_omni.InputMode.direct, model.ime.mode);
+    try std.testing.expect(!model.standard_input.active);
+    try std.testing.expect(std.mem.endsWith(u8, model.doc.slice(), "あい"));
+
+    // Soft keyboard JP/EN key toggles IME ON (portrait mode without physical keyboard).
+    model.portrait_touch = true;
+    const g = soft_keyboard.geometry(.portrait);
+    model.touchNow((g.width / 10) * 3 + 10, g.top() + 3 * g.row_height + 10);
+    try std.testing.expectEqual(ime_omni.InputMode.hiragana, model.ime.mode);
+
+    // Status bar 4-zone touch: slot 3 toggles IME, slot 1 opens files, slot 0 returns home.
+    model.touch_map.valid = 1;
+    model.touch_map.status_y = @intCast(g.top() - 40);
+    model.touch_map.status_h = 40;
+    model.touchNow(650, g.top() - 20); // Slot 3: IME toggle
+    try std.testing.expectEqual(ime_omni.InputMode.direct, model.ime.mode);
+    model.touchNow(250, g.top() - 20); // Slot 1: Files
+    try std.testing.expectEqual(navigation.Screen.files, model.nav.screen);
+    model.nav.screen = .document;
+    model.touchNow(40, g.top() - 20); // Slot 0: Home
+    try std.testing.expectEqual(navigation.Screen.home, model.nav.screen);
+
+    // Touch caret placement in horizontal and vertical modes.
+    model.nav.screen = .document;
+    model.doc.clear();
+    model.insert("ab\ncd");
+    model.touch_map.axis = 0;
+    model.touch_map.status_y = 600;
+    model.touch_map.glyph_count = 4;
+    model.touch_map.end_byte_offset = 5;
+    model.touch_map.glyphs[0] = .{ .x = 16, .y = 16, .w = 20, .h = 32, .byte_offset = 0 }; // 'a'
+    model.touch_map.glyphs[1] = .{ .x = 36, .y = 16, .w = 20, .h = 32, .byte_offset = 1 }; // 'b'
+    model.touch_map.glyphs[2] = .{ .x = 16, .y = 56, .w = 20, .h = 32, .byte_offset = 3 }; // 'c'
+    model.touch_map.glyphs[3] = .{ .x = 36, .y = 56, .w = 20, .h = 32, .byte_offset = 4 }; // 'd'
+    model.touchNow(20, 65); // Left half of 'c' -> byte 3
+    try std.testing.expectEqual(@as(u32, 3), model.doc.cursor);
+    model.touchNow(50, 20); // Right half of 'b' -> byte 2
+    try std.testing.expectEqual(@as(u32, 2), model.doc.cursor);
+    model.touchNow(200, 200); // Past end -> end_byte_offset (5)
+    try std.testing.expectEqual(@as(u32, 5), model.doc.cursor);
+
+    // Vertical touch caret placement.
+    model.touch_map.axis = 1;
+    model.touch_map.glyph_count = 2;
+    model.touch_map.glyphs[0] = .{ .x = 400, .y = 16, .w = 32, .h = 20, .byte_offset = 0 }; // 'a'
+    model.touch_map.glyphs[1] = .{ .x = 400, .y = 36, .w = 32, .h = 20, .byte_offset = 1 }; // 'b'
+    model.touchNow(410, 40); // Top half of 'b' -> byte 1
+    try std.testing.expectEqual(@as(u32, 1), model.doc.cursor);
+    model.touchNow(410, 52); // Bottom half of 'b' -> byte 2
+    try std.testing.expectEqual(@as(u32, 2), model.doc.cursor);
+
+    // Candidate popup touch selects candidate row.
+    model.toggleIme();
+    typeKeys(&model, "kanji ");
+    model.touch_map.popup_x = 100;
+    model.touch_map.popup_y = 100;
+    model.touch_map.popup_w = 280;
+    model.touch_map.popup_row_h = 28;
+    model.touch_map.popup_count = 2;
+    model.touchNow(150, 140); // Row 1 (2nd candidate)
+    try std.testing.expect(!model.standard_input.active);
+    try std.testing.expect(model.doc.slice().len > 5);
 }

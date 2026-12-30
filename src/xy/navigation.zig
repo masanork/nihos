@@ -1,7 +1,7 @@
 //! Small device navigation state. The editor document is never a book buffer.
 const std = @import("std");
 const config = @import("view_config");
-pub const Key = union(enum) { text: u8, enter, backspace, left, right, up, down, escape, cancel, eof, clear, undo };
+pub const Key = union(enum) { text: u8, enter, backspace, left, right, up, down, escape, cancel, eof, clear, undo, ime_toggle };
 pub const section = config.section;
 const theme_key linksection(config.data_section) = "theme".*;
 const dark_name linksection(config.data_section) = "dark".*;

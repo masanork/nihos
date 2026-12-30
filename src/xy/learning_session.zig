@@ -201,6 +201,7 @@ pub const Session = struct {
         const d = self.doc() orelse return;
         switch (key) {
             .clear => self.run() catch |err| self.notice(err), // Ctrl-L, without stealing typed letters
+            .ime_toggle => {},
             .text => |b| self.insert(&.{b}) catch |err| self.notice(err),
             .enter => self.insert("\n") catch |err| self.notice(err),
             .backspace => {
