@@ -152,7 +152,7 @@ pub fn SizedSession(comptime page_capacity: usize) type {
             const family = layout.ttf.Family{ .faces = self.faces[0..1] };
             for (keyboard.layoutIn(&rects, state, orientation)) |rect| {
                 const special = rect.label < 32 or rect.label == ' ';
-                const active = rect.label == keyboard.label_shift and state.shift;
+                const active = (rect.label == keyboard.label_shift and state.shift) or (rect.label == keyboard.label_ime and request.ime_active != 0);
                 _ = target.fillRect(@intCast(rect.x + 3), @intCast(rect.y + 3), rect.w - 6, rect.h - 6, if (active) 0x8d1f else if (special) 0xa534 else 0xffff);
                 var one = [1]u8{rect.label};
                 const text: []const u8 = switch (rect.label) {
@@ -162,6 +162,7 @@ pub fn SizedSession(comptime page_capacity: usize) type {
                     keyboard.label_dismiss => "Hide",
                     keyboard.label_shift => "Shift",
                     keyboard.label_symbols => if (state.symbols) "ABC" else "123",
+                    keyboard.label_ime => if (request.ime_active != 0) "JP" else "EN",
                     keyboard.label_left => "<",
                     keyboard.label_right => ">",
                     keyboard.label_space => "Space",
@@ -211,6 +212,13 @@ pub fn SizedSession(comptime page_capacity: usize) type {
             self.frames +%= 1;
         }
         fn renderInto(self: *@This(), request: *const protocol.Request, target: anytype) !void {
+            if (request.page_mode == 0) {
+                if (request.touch_map) |map| {
+                    map.valid = 0;
+                    map.popup_count = 0;
+                    map.glyph_count = 0;
+                }
+            }
             const screen_width: u16 = @intCast(target.width);
             if (request.reserved_bottom_px >= target.height) return error.Geometry;
             const screen_height: u16 = @intCast(target.height - request.reserved_bottom_px);
@@ -292,6 +300,8 @@ pub fn SizedSession(comptime page_capacity: usize) type {
                 boundaries[total % boundaries.len] = @intCast(scanned);
             }
             var cursor: u32 = 0;
+            var window_start: usize = 0;
+            var window_end: usize = text.len;
             var list: []layout.PlacedGlyph = self.placed[0..0];
             if (request.page_mode != 0) {
                 for (spans, 0..) |span, i| annotations[i] = .{
@@ -352,6 +362,8 @@ pub fn SizedSession(comptime page_capacity: usize) type {
                     },
                     else => return err,
                 };
+                window_start = start;
+                window_end = end;
                 break;
             }
             // Follow the caret in either writing direction after wrapping.
@@ -372,8 +384,8 @@ pub fn SizedSession(comptime page_capacity: usize) type {
             if (preedit_len != 0 and request.candidate_count != 0) {
                 if (request.candidate_count > 8 or request.candidate_selected >= request.candidate_count) return error.Range;
                 const candidates = if (request.candidates) |p| p[0..request.candidate_count] else return error.Range;
-                const row_height: i32 = 26;
-                const popup_width: i32 = @min(@as(i32, screen_width), 248);
+                const row_height: i32 = 28;
+                const popup_width: i32 = @min(@as(i32, screen_width), 280);
                 const popup_height: i32 = row_height * @as(i32, request.candidate_count);
                 const available_height: i32 = style.viewport_height_px;
                 if (popup_height <= available_height and popup_width >= 32) {
@@ -383,23 +395,41 @@ pub fn SizedSession(comptime page_capacity: usize) type {
                     const below = caret_y + @as(i32, style.body_px) + 2;
                     const py = if (below + popup_height <= available_height) below else @max(0, caret_y - popup_height);
                     _ = target.fillRect(px, py, @intCast(popup_width), @intCast(popup_height), theme.minibuf_bg_rgb565);
+                    if (request.page_mode == 0) {
+                        if (request.touch_map) |map| {
+                            map.popup_x = @intCast(std.math.clamp(px, -32768, 32767));
+                            map.popup_y = @intCast(std.math.clamp(py, -32768, 32767));
+                            map.popup_w = @intCast(popup_width);
+                            map.popup_row_h = @intCast(row_height);
+                            map.popup_count = request.candidate_count;
+                        }
+                    }
                     var popup_style = style;
                     popup_style.axis = 0;
                     popup_style.body_px = 20;
                     popup_style.ruby_px = 0;
                     popup_style.line_gap_px = 0;
-                    popup_style.margin_x_px = 4;
-                    popup_style.margin_y_px = 2;
+                    popup_style.margin_x_px = 8;
+                    popup_style.margin_y_px = 3;
                     popup_style.viewport_width_px = @intCast(popup_width);
                     popup_style.viewport_height_px = @intCast(row_height);
                     for (candidates, 0..) |candidate, index| {
                         const y = py + @as(i32, @intCast(index)) * row_height;
-                        if (index == request.candidate_selected) _ = target.fillRect(px, y, 4, @intCast(row_height), theme.cursor_rgb565);
+                        if (index == request.candidate_selected) {
+                            _ = target.fillRect(px, y, 6, @intCast(row_height), theme.cursor_rgb565);
+                            _ = target.fillRect(px, y + row_height - 2, @intCast(popup_width), 2, theme.cursor_rgb565);
+                        }
+                        var numbered: [128]u8 = undefined;
+                        const prefix = [3]u8{ '1' + @as(u8, @intCast(index)), '.', ' ' };
                         const raw = candidate.text[0..candidate.length];
+                        const copy_len = @min(raw.len, numbered.len - prefix.len);
+                        @memcpy(numbered[0..3], &prefix);
+                        @memcpy(numbered[3..][0..copy_len], raw[0..copy_len]);
+                        const label_bytes = numbered[0 .. 3 + copy_len];
                         var end: usize = 0;
                         var clusters: usize = 0;
-                        while (end < raw.len and clusters < 10) : (clusters += 1) end = try document.nextClusterEnd(raw, end);
-                        const row = try layout.layoutParagraph(128, 512, 1, Cache, &self.cache, family, popup_style, raw[0..end], "", &.{}, &self.scratch, &self.status_placed);
+                        while (end < label_bytes.len and clusters < 13) : (clusters += 1) end = try document.nextClusterEnd(label_bytes, end);
+                        const row = try layout.layoutParagraph(128, 512, 1, Cache, &self.cache, family, popup_style, label_bytes[0..end], "", &.{}, &self.scratch, &self.status_placed);
                         for (row) |g| {
                             if (g.cell_y_px > popup_style.margin_y_px) break;
                             const glyph = try self.cache.getOrRender(family, @intCast(g.style_id), @intCast(g.base_cp), @intCast(g.ivs_cp), g.px_size, false, &self.scratch);
@@ -407,6 +437,32 @@ pub fn SizedSession(comptime page_capacity: usize) type {
                             _ = target.blit(mask, px + g.bitmap_x_px, y + g.bitmap_y_px, theme.minibuf_fg_rgb565);
                         }
                     }
+                }
+            }
+            if (request.page_mode == 0) {
+                if (request.touch_map) |map| {
+                    map.axis = style.axis;
+                    map.status_y = screen_height - status_height;
+                    map.status_h = status_height;
+                    map.end_byte_offset = @intCast(window_end);
+                    var count: usize = 0;
+                    if (preedit_len == 0) {
+                        for (list) |g| {
+                            if (g.run != 0) continue;
+                            if (count >= map.glyphs.len) break;
+                            const adv: u16 = if (g.advance_px != 0) g.advance_px else g.px_size;
+                            map.glyphs[count] = .{
+                                .x = @intCast(std.math.clamp(g.cell_x_px, -32768, 32767)),
+                                .y = @intCast(std.math.clamp(g.cell_y_px, -32768, 32767)),
+                                .w = if (style.axis == 0) adv else style.body_px,
+                                .h = if (style.axis != 0) adv else style.body_px,
+                                .byte_offset = @intCast(window_start + g.cluster_byte_offset),
+                            };
+                            count += 1;
+                        }
+                    }
+                    map.glyph_count = @intCast(count);
+                    map.valid = 1;
                 }
             }
             _ = target.fillRect(0, screen_height - status_height, screen_width, status_height, theme.minibuf_bg_rgb565);

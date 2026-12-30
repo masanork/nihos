@@ -20,6 +20,30 @@ pub const PrivateInputView = extern struct {
     text: [*]const u8,
     text_length: usize,
 };
+pub const TouchGlyph = extern struct {
+    x: i16 = 0,
+    y: i16 = 0,
+    w: u16 = 0,
+    h: u16 = 0,
+    byte_offset: u32 = 0,
+};
+/// Borrowed geometry filled during a document render so touch handlers can map
+/// taps to exact glyph clusters, candidate rows, and status-bar actions.
+pub const TouchMap = extern struct {
+    valid: u8 = 0,
+    axis: u8 = 0,
+    popup_count: u8 = 0,
+    _pad: u8 = 0,
+    popup_x: i16 = 0,
+    popup_y: i16 = 0,
+    popup_w: u16 = 0,
+    popup_row_h: u16 = 0,
+    status_y: u16 = 0,
+    status_h: u16 = 0,
+    glyph_count: u16 = 0,
+    end_byte_offset: u32 = 0,
+    glyphs: [256]TouchGlyph = @splat(.{}),
+};
 pub const Request = extern struct {
     workspace: *anyopaque,
     learning: ?*@import("learning_session.zig").Session = null,
@@ -50,4 +74,6 @@ pub const Request = extern struct {
     candidates: ?[*]const ImeCandidate = null,
     candidate_count: u8 = 0,
     candidate_selected: u8 = 0,
+    ime_active: u8 = 0,
+    touch_map: ?*TouchMap = null,
 };

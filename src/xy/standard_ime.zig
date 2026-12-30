@@ -177,4 +177,11 @@ pub const State = struct {
         } else if (self.focus > 0) self.focus -= 1;
         try self.overlay(doc);
     }
+    pub inline fn selectCandidate(self: *State, doc: anytype, index: usize) !void {
+        if (!self.converting or self.focus >= self.engine.segment_count) return;
+        const seg = &self.engine.segments[self.focus];
+        if (index >= seg.cand_count) return;
+        seg.selected = @intCast(index);
+        try self.overlay(doc);
+    }
 };
