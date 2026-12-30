@@ -343,9 +343,10 @@ fn wifiScreen(instance: *Session, target: anytype, nav: anytype, view: ?*const p
 }
 
 inline fn filesScreen(instance: *Session, target: anytype, nav: anytype, doc_bytes: usize, ruby_count: usize, x: i32) !void {
+    const N = @import("navigation.zig").State;
     const portrait = target.width == 720;
     const width: i32 = @intCast(target.width);
-    try label(instance, target, x, 32, "ファイル", 32, 0x2147);
+    try label(instance, target, x, 28, "ファイル", 32, 0x2147);
 
     var cur_buf: [96]u8 = undefined;
     const cur_name = if (nav.doc_name_len > 0) nav.docNameSlice() else "*scratch*";
@@ -355,7 +356,7 @@ inline fn filesScreen(instance: *Session, target: anytype, nav: anytype, doc_byt
         doc_bytes,
         if (ruby_count > 0) " [ruby]" else "",
     });
-    try label(instance, target, x, 80, cur_line, 22, 0x2147);
+    try label(instance, target, x, 74, cur_line, 22, 0x2147);
 
     var notice_buf: [96]u8 = undefined;
     var notice_color: u16 = 0x528a;
@@ -397,19 +398,19 @@ inline fn filesScreen(instance: *Session, target: anytype, nav: anytype, doc_byt
         } else if (nav.file_list_state == .failed) blk: {
             notice_color = 0xb104;
             break :blk "一覧取得に失敗しました (Rで再試行)";
-        } else try std.fmt.bufPrint(&notice_buf, "{d}/16 ファイル  (R: 更新)", .{nav.file_count}),
+        } else try std.fmt.bufPrint(&notice_buf, "{d}/16 保存文書  (R: 更新)", .{nav.file_count}),
     };
-    try label(instance, target, x, 116, notice_line, 20, notice_color);
+    try label(instance, target, x, 110, notice_line, 20, notice_color);
 
     if (nav.file_input_active) {
-        try label(instance, target, x, 166, "保存するファイル名 (47バイト以内):", 22, 0x2147);
-        _ = target.fillRect(x, 204, @intCast(width - x * 2), 54, 0xffff);
+        try label(instance, target, x, 158, "保存するファイル名 (47バイト以内):", 22, 0x2147);
+        _ = target.fillRect(x, 198, @intCast(width - x * 2), 54, 0xffff);
         var input_buf: [56]u8 = undefined;
         const input_line = try std.fmt.bufPrint(&input_buf, "{s}_", .{nav.fileInputSlice()});
-        try label(instance, target, x + 12, 218, input_line, 24, 0x2147);
-        try label(instance, target, x, 272, "Enter: 保存  Esc: 取消", 20, 0x528a);
+        try label(instance, target, x + 12, 212, input_line, 24, 0x2147);
+        try label(instance, target, x, 266, "Enter: 保存  Esc: 取消", 20, 0x528a);
         if (nav.file_input_invalid) {
-            try label(instance, target, x, 306, "不正な名前です (/ \\ 不可、1〜47バイト)", 20, 0xb104);
+            try label(instance, target, x, 300, "不正な名前です (/ \\ 不可、1〜47バイト)", 20, 0xb104);
         }
         return;
     }
@@ -419,31 +420,64 @@ inline fn filesScreen(instance: *Session, target: anytype, nav: anytype, doc_byt
     else
         [_][]const u8{ "O: 開く", "S: 保存", "A: 別名保存", "N: 新規", "D: 削除" };
     const slot_w = @divTrunc(width, 5);
+    const delete_enabled = nav.file_selected < nav.file_count;
     for (actions, 0..) |act, i| {
         const bx = @as(i32, @intCast(i)) * slot_w + 6;
         const bw: u32 = @intCast(slot_w - 12);
-        const del_warn = (i == 4 and nav.file_delete_confirm);
-        _ = target.fillRect(bx, 166, bw, 54, if (del_warn) 0xb104 else 0xffff);
-        try label(instance, target, bx + 10, 181, act, if (portrait) 18 else 22, if (del_warn) 0xffff else 0x2147);
+        const del_warn = (i == 4 and nav.file_delete_confirm and delete_enabled);
+        const fg: u16 = if (del_warn) 0xffff else if (i == 4 and !delete_enabled) 0x8410 else 0x2147;
+        _ = target.fillRect(bx, 158, bw, 52, if (del_warn) 0xb104 else 0xffff);
+        try label(instance, target, bx + 10, 173, act, if (portrait) 18 else 22, fg);
     }
 
-    if (nav.file_count == 0) {
-        try label(instance, target, x, 268, if (nav.file_list_state == .unavailable) "SDカード準備中、または未接続です" else "保存された文書はありません (A で別名保存)", 22, 0x528a);
-        return;
-    }
-    const row_top: i32 = 248;
-    const row_height: i32 = if (portrait) 54 else 46;
+    const book_labels = [_][]const u8{ "1  xyを使ってみる", "2  草枕 / 夏目漱石", "3  SICP / Scheme", "4  小さなOSを育てる" };
     const open_name = nav.docNameSlice();
-    for (nav.files[0..nav.file_count], 0..) |entry, i| {
-        const selected = nav.file_selected == i;
-        const is_open = open_name.len > 0 and std.mem.eql(u8, open_name, entry.slice());
-        const rx: i32 = if (portrait) x - 8 else if (i < 8) 48 else 656;
-        const ry: i32 = row_top + @as(i32, @intCast(if (portrait) i else i % 8)) * row_height;
-        const rw: u32 = if (portrait) @intCast(width - x * 2 + 16) else 576;
-        _ = target.fillRect(rx, ry, rw, @intCast(row_height - 4), if (selected) 0x2147 else 0xffff);
-        var row_buf: [64]u8 = undefined;
-        const row = try std.fmt.bufPrint(&row_buf, "{s}{s}", .{ entry.slice(), if (is_open) " [開]" else "" });
-        try label(instance, target, rx + 12, ry + (if (portrait) @as(i32, 14) else @as(i32, 10)), row, 22, if (selected) 0xffff else 0x2147);
+    if (portrait) {
+        try label(instance, target, 36, 226, "保存文書 (SD)", 20, 0x528a);
+        if (nav.file_count == 0) {
+            try label(instance, target, 36, 268, if (nav.file_list_state == .unavailable) "SDカード準備中、または未接続です" else "保存された文書はありません (A で別名保存)", 20, 0x528a);
+        } else {
+            for (nav.files[0..nav.file_count], 0..) |entry, i| {
+                const selected = nav.file_selected == i;
+                const is_open = open_name.len > 0 and std.mem.eql(u8, open_name, entry.slice());
+                const rx: i32 = if (i < 8) 36 else 368;
+                const ry: i32 = 260 + @as(i32, @intCast(i % 8)) * 56;
+                _ = target.fillRect(rx, ry, 316, 50, if (selected) 0x2147 else 0xffff);
+                var row_buf: [64]u8 = undefined;
+                const row = try std.fmt.bufPrint(&row_buf, "{s}{s}", .{ entry.slice(), if (is_open) " [開]" else "" });
+                try label(instance, target, rx + 10, ry + 14, row, 20, if (selected) 0xffff else 0x2147);
+            }
+        }
+        try label(instance, target, 36, 736, "内蔵の本 (読取専用)", 20, 0x528a);
+        for (book_labels, 0..) |title, b| {
+            const selected = nav.file_selected == nav.file_count + b;
+            const by: i32 = @intCast(N.files_books_portrait_y + @as(u32, @intCast(b)) * N.files_books_portrait_pitch);
+            _ = target.fillRect(@intCast(N.files_books_portrait_x), by, N.files_books_portrait_width, N.files_books_portrait_height, if (selected) 0x2147 else 0xffff);
+            try label(instance, target, @intCast(N.files_books_portrait_x + 18), by + 26, title, 24, if (selected) 0xffff else 0x2147);
+        }
+    } else {
+        try label(instance, target, 48, 226, "保存文書 (SD)", 20, 0x528a);
+        if (nav.file_count == 0) {
+            try label(instance, target, 48, 268, if (nav.file_list_state == .unavailable) "SDカード準備中、または未接続です" else "保存された文書はありません (A で別名保存)", 20, 0x528a);
+        } else {
+            for (nav.files[0..nav.file_count], 0..) |entry, i| {
+                const selected = nav.file_selected == i;
+                const is_open = open_name.len > 0 and std.mem.eql(u8, open_name, entry.slice());
+                const rx: i32 = if (i < 8) 48 else 424;
+                const ry: i32 = 258 + @as(i32, @intCast(i % 8)) * 44;
+                _ = target.fillRect(rx, ry, 364, 40, if (selected) 0x2147 else 0xffff);
+                var row_buf: [64]u8 = undefined;
+                const row = try std.fmt.bufPrint(&row_buf, "{s}{s}", .{ entry.slice(), if (is_open) " [開]" else "" });
+                try label(instance, target, rx + 10, ry + 9, row, 20, if (selected) 0xffff else 0x2147);
+            }
+        }
+        try label(instance, target, @intCast(N.files_books_landscape_x), 226, "内蔵の本 (読取専用)", 20, 0x528a);
+        for (book_labels, 0..) |title, b| {
+            const selected = nav.file_selected == nav.file_count + b;
+            const by: i32 = @intCast(N.files_books_landscape_y + @as(u32, @intCast(b)) * N.files_books_landscape_pitch);
+            _ = target.fillRect(@intCast(N.files_books_landscape_x), by, N.files_books_landscape_width, N.files_books_landscape_height, if (selected) 0x2147 else 0xffff);
+            try label(instance, target, @intCast(N.files_books_landscape_x + 16), by + 18, title, 22, if (selected) 0xffff else 0x2147);
+        }
     }
 }
 
@@ -465,7 +499,7 @@ pub inline fn renderPortrait(instance: *Session, request: *const protocol.Reques
             return @import("learning_view.zig").renderPortrait(instance, request, lessons, nav.screen == .examples);
         },
         .settings => {
-            try label(instance, target, 36, 40, "自分に合った読み心地に", 32, 0x2147);
+            try label(instance, target, 36, 40, "設定", 32, 0x2147);
             try label(instance, target, 80, 105, "認証情報 / g", 24, 0x2147);
             var number: [64]u8 = undefined;
             const line = try std.fmt.bufPrint(&number, "-          {d} px          +", .{request.config.style.body_px});
@@ -585,16 +619,16 @@ pub fn renderPortraitHome(instance: *Session, request: *const protocol.Request) 
     try label(instance, target, 155, 54, "読む。書く。試す。", 28, 0x2147);
     try label(instance, target, 36, 112, "本を選んで、考えを広げる。", 24, 0x528a);
     try homeStatus(instance, target, nav, 36, 142, false);
-    const titles = [_][]const u8{ "n  文書を書く・再開", "1  xyを使ってみる", "2  草枕", "3  SICP", "4  小さなOSを育てる", "s  表示設定" };
+    const doc_hint = if (nav.doc_name_len > 0) nav.docNameSlice() else "*scratch*";
+    const titles = [_][]const u8{ "n  文書を書く・再開", "f  ファイルを開く", "s  設定" };
+    const hints = [_][]const u8{ doc_hint, "保存文書・内蔵の本（草枕 / SICP ほか）", "表示・Wi-Fi・認証情報" };
     for (titles, 0..) |title, i| {
         const y: u32 = N.portrait_home_top + @as(u32, @intCast(i)) * N.portrait_home_pitch;
-        _ = target.fillRect(@intCast(N.portrait_home_x), @intCast(y), N.portrait_home_width, N.portrait_home_card_height, if (nav.home_selection == i) 0x2147 else 0xffff);
-        try label(instance, target, @intCast(N.portrait_home_x + 24), @intCast(y + 49), title, 28, if (nav.home_selection == i) 0xffff else 0x2147);
+        const selected = nav.home_selection == i;
+        _ = target.fillRect(@intCast(N.portrait_home_x), @intCast(y), N.portrait_home_width, N.portrait_home_card_height, if (selected) 0x2147 else 0xffff);
+        try label(instance, target, @intCast(N.portrait_home_x + 28), @intCast(y + 40), title, 32, if (selected) 0xffff else 0x2147);
+        try label(instance, target, @intCast(N.portrait_home_x + 28), @intCast(y + 92), hints[i], 20, if (selected) 0xdf1a else 0x528a);
     }
-    _ = target.fillRect(@intCast(N.portrait_home_x), N.portrait_ssh_top, N.portrait_ssh_width, N.portrait_ssh_height, if (nav.home_selection == 6) 0x2147 else 0xffff);
-    try label(instance, target, @intCast(N.portrait_home_x + 24), N.portrait_ssh_top + 25, "t  SSH", 28, if (nav.home_selection == 6) 0xffff else 0x2147);
-    _ = target.fillRect(@intCast(N.portrait_files_x), N.portrait_ssh_top, N.portrait_files_width, N.portrait_ssh_height, if (nav.home_selection == 7) 0x2147 else 0xffff);
-    try label(instance, target, @intCast(N.portrait_files_x + 24), N.portrait_ssh_top + 25, "f  ファイル", 28, if (nav.home_selection == 7) 0xffff else 0x2147);
     _ = target.fillRect(0, 1208, 720, 72, 0x2147);
     try label(instance, target, 36, 1230, "タッチで選択 / 矢印・Enter", 24, 0xffff);
 }
@@ -628,22 +662,21 @@ pub inline fn render(instance: *Session, request: *const protocol.Request, pack:
             try @import("learning_view.zig").render(instance, request, l, nav.screen == .examples, false);
         },
         .home => {
+            const N = @import("navigation.zig").State;
             try label(instance, target, 48, 36, "xy", 48, 0x2147);
             try label(instance, target, 180, 54, "読む。書く。試す。", 32, 0x2147);
             try homeStatus(instance, target, nav, 760, 44, true);
-            try label(instance, target, 48, 114, "本を選んで、考えを広げる。", 24, 0x528a);
-            const titles = [_][]const u8{ "n  文書を書く・再開", "1  xyを使ってみる", "2  草枕", "3  SICP", "4  小さなOSを育てる", "s  表示設定" };
+            try label(instance, target, 48, 114, "本は「ファイルを開く」から読めます。", 22, 0x528a);
+            const doc_hint = if (nav.doc_name_len > 0) nav.docNameSlice() else "*scratch*";
+            const titles = [_][]const u8{ "n  文書を書く・再開", "f  ファイルを開く", "s  設定" };
+            const hints = [_][]const u8{ doc_hint, "保存文書・内蔵の本（草枕 / SICP ほか）", "表示・Wi-Fi・認証情報" };
             for (titles, 0..) |title, i| {
-                const x: i32 = if (i % 2 == 0) 48 else 664;
-                const y: i32 = 170 + @as(i32, @intCast(i / 2)) * 130;
-                _ = target.fillRect(x, y, 568, 106, if (nav.home_selection == i) 0x2147 else 0xffff);
-                try label(instance, target, x + 24, y + 34, title, 28, if (nav.home_selection == i) 0xffff else 0x2147);
+                const y: i32 = @intCast(N.landscape_home_top + @as(u32, @intCast(i)) * N.landscape_home_pitch);
+                const selected = nav.home_selection == i;
+                _ = target.fillRect(@intCast(N.landscape_home_x), y, N.landscape_home_width, N.landscape_home_card_height, if (selected) 0x2147 else 0xffff);
+                try label(instance, target, @intCast(N.landscape_home_x + 32), y + 28, title, 32, if (selected) 0xffff else 0x2147);
+                try label(instance, target, @intCast(N.landscape_home_x + 32), y + 76, hints[i], 22, if (selected) 0xdf1a else 0x528a);
             }
-            const N = @import("navigation.zig").State;
-            _ = target.fillRect(N.landscape_files_x, N.landscape_files_y, N.landscape_files_width, N.landscape_files_height, if (nav.home_selection == 7) 0x2147 else 0xffff);
-            try label(instance, target, N.landscape_files_x + 24, N.landscape_files_y + 20, "f  ファイル / 保存・開く", 24, if (nav.home_selection == 7) 0xffff else 0x2147);
-            _ = target.fillRect(N.landscape_ssh_x, N.landscape_ssh_y, N.landscape_ssh_width, N.landscape_ssh_height, if (nav.home_selection == 6) 0x2147 else 0xffff);
-            try label(instance, target, N.landscape_ssh_x + 24, N.landscape_ssh_y + 20, "t  SSH / 準備中", 24, if (nav.home_selection == 6) 0xffff else 0x2147);
             try footer(instance, target, false, false);
         },
         .chapters => {
@@ -660,7 +693,7 @@ pub inline fn render(instance: *Session, request: *const protocol.Request, pack:
             try footer(instance, target, false, false);
         },
         .settings => {
-            try label(instance, target, 48, 40, "自分に合った読み心地に", 36, 0x2147);
+            try label(instance, target, 48, 40, "設定", 36, 0x2147);
             try label(instance, target, 160, 105, "認証情報 / g", 24, 0x2147);
             var number: [64]u8 = undefined;
             const line = try std.fmt.bufPrint(&number, "-          {d} px          +", .{config.style.body_px});

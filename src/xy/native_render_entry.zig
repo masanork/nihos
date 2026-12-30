@@ -253,16 +253,13 @@ test "portrait home paints the same cards that touch navigation selects" {
     const index = @as(usize, y) * 1440 + @as(usize, x) * 2;
     try std.testing.expectEqual(@as(u16, 0xffff), std.mem.readInt(u16, pixels[index..][0..2], .little));
     nav.touchPortraitHome(x, y);
+    try std.testing.expectEqual(navmod.Screen.files, nav.screen);
+    try std.testing.expectError(error.UnsupportedOrientation, reading.renderPortraitHome(instance, &request));
+    nav.touchPortrait(N.files_books_portrait_x + 5, N.files_books_portrait_y + 5, &config);
     try std.testing.expectEqual(navmod.Screen.reading, nav.screen);
     try std.testing.expectEqual(@as(u8, 0), nav.book);
-    try std.testing.expectError(error.UnsupportedOrientation, reading.renderPortraitHome(instance, &request));
     nav.home();
     try reading.renderPortraitHome(instance, &request);
-    const ssh_y = N.portrait_ssh_top + 5;
-    const ssh_index = @as(usize, ssh_y) * 1440 + @as(usize, x) * 2;
-    try std.testing.expectEqual(@as(u16, 0xffff), std.mem.readInt(u16, pixels[ssh_index..][0..2], .little));
-    nav.touchPortraitHome(x, ssh_y);
-    try std.testing.expectEqual(navmod.Screen.ssh, nav.screen);
     try std.testing.expectEqualSlices(u8, &(@as([16]u8, @splat(0xa5))), pixels[pixels.len - 16 ..]);
 }
 
