@@ -185,7 +185,7 @@ fn activeFamily() ttf.Family {
             };
         }
         if (weight_ok) {
-            @memset(std.mem.asBytes(&g_render_session.cache), 0);
+            @memset(@import("std").mem.asBytes(&g_render_session.cache), 0);
             g_active_weight = w;
         }
     }

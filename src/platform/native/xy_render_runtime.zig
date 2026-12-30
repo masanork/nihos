@@ -4,6 +4,7 @@ const console = @import("text_console");
 const tasks = @import("native_tasks");
 const options = @import("native_options");
 const experimental_tcp = @hasDecl(options, "experimental_tcp") and options.experimental_tcp;
+const normal_storage = @hasDecl(options, "normal_storage") and options.normal_storage;
 const memory = tasks.memory;
 const protocol = console.xy_render_protocol;
 pub const section = console.scratch.scheme.code_section;
@@ -29,32 +30,40 @@ extern fn nih_normal_font_info(*u32, *u32, *u64, *u16) callconv(.c) i32;
 extern fn nih_normal_font_read(u32, *[512]u8) callconv(.c) i32;
 extern fn nih_xy_render_call(*const protocol.Request, usize, u32) callconv(.c) bool;
 fn readFontSector(_: *anyopaque, lba: u32, out: *[512]u8) callconv(.c) bool {
-    return nih_normal_font_read(lba, out) == 0;
+    if (comptime normal_storage) {
+        return nih_normal_font_read(lba, out) == 0;
+    } else {
+        return false;
+    }
 }
 inline fn tryAttachPagedFont(workspace: [*]u8) linksection(section) void {
-    if (font_probe_state != 0) return;
-    var first: u32 = 0;
-    var sectors: u32 = 0;
-    var font_bytes: u64 = 0;
-    var face_count: u16 = 0;
-    const rc = nih_normal_font_info(&first, &sectors, &font_bytes, &face_count);
-    if (rc == -19 or rc == -5) return; // SD card not identified yet; retry on a later frame.
-    if (rc != 0) {
-        font_probe_state = 2; // No valid NIHFONT1 partition; keep built-in Flash faces.
+    if (comptime !normal_storage) {
         return;
+    } else {
+        if (font_probe_state != 0) return;
+        var first: u32 = 0;
+        var sectors: u32 = 0;
+        var font_bytes: u64 = 0;
+        var face_count: u16 = 0;
+        const rc = nih_normal_font_info(&first, &sectors, &font_bytes, &face_count);
+        if (rc == -19 or rc == -5) return; // SD card not identified yet; retry on a later frame.
+        if (rc != 0) {
+            font_probe_state = 2; // No valid NIHFONT1 partition; keep built-in Flash faces.
+            return;
+        }
+        const cache_bytes = std.mem.alignForward(usize, nih_xy_render_paged_font_bytes(), 64);
+        const alloc = memory.allocExternal(cache_bytes, 64) catch {
+            font_probe_state = 2;
+            return;
+        };
+        if (!nih_xy_render_attach_paged_font(workspace, alloc.bytes.ptr, alloc.bytes.len, readFontSector, @ptrCast(&font_probe_state), first, sectors, font_bytes, face_count)) {
+            font_probe_state = 2;
+            memory.freeExternal(alloc) catch return;
+            return;
+        }
+        font_lease = alloc;
+        font_probe_state = 1;
     }
-    const cache_bytes = std.mem.alignForward(usize, nih_xy_render_paged_font_bytes(), 64);
-    const alloc = memory.allocExternal(cache_bytes, 64) catch {
-        font_probe_state = 2;
-        return;
-    };
-    if (!nih_xy_render_attach_paged_font(workspace, alloc.bytes.ptr, alloc.bytes.len, readFontSector, @ptrCast(&font_probe_state), first, sectors, font_bytes, face_count)) {
-        font_probe_state = 2;
-        memory.freeExternal(alloc) catch return;
-        return;
-    }
-    font_lease = alloc;
-    font_probe_state = 1;
 }
 extern fn nih_xy_render_terminal_call(*const protocol.Request, *const protocol.TerminalView, usize, u32) callconv(.c) bool;
 const label_0 linksection(console.scratch.scheme.data_section) = ": ".*;
