@@ -22,6 +22,9 @@ pub fn SizedSession(comptime page_capacity: usize) type {
         // Hosts can supply paged complete fonts; embedded targets use ROM faces.
         external_mincho: ?layout.ttf.Family,
         external_gothic: ?layout.ttf.Family,
+        external_mincho_faces: [3]layout.ttf.Face,
+        external_mincho_count: u8,
+        active_weight: u16,
         owned_font_slices: [2][]const u8,
         frames: u32,
         glyphs: u32,
@@ -30,6 +33,7 @@ pub fn SizedSession(comptime page_capacity: usize) type {
         pub fn init(self: *@This(), mincho: layout.ttf.SliceReader, gothic: layout.ttf.SliceReader) !void {
             // Cache payload is inaccessible until a slot's valid bit is set.
             @memset(std.mem.asBytes(self), 0);
+            self.active_weight = 400;
             self.faces[0] = try layout.code_font.face();
             self.book_face = try layout.book_font.face();
             self.faces[1] = try layout.ttf.Face.init(mincho);
@@ -39,11 +43,48 @@ pub fn SizedSession(comptime page_capacity: usize) type {
         /// Keep those descriptors in this stable owner, never on a caller stack.
         pub fn initSlices(self: *@This(), mincho: []const u8, gothic: []const u8) !void {
             @memset(std.mem.asBytes(self), 0);
+            self.active_weight = 400;
             self.owned_font_slices = .{ mincho, gothic };
             self.faces[0] = try layout.code_font.face();
             self.book_face = try layout.book_font.face();
             self.faces[1] = try layout.ttf.Face.init(layout.ttf.SliceReader.fromSlice(&self.owned_font_slices[0]));
             self.faces[2] = try layout.ttf.Face.init(layout.ttf.SliceReader.fromSlice(&self.owned_font_slices[1]));
+        }
+        /// Attach 1 or 2 external variable Mincho faces (e.g. Bunsen MJ/GJ on SD)
+        /// behind the embedded monospace face.
+        pub fn attachExternalMincho(self: *@This(), faces: []const layout.ttf.Face) void {
+            if (faces.len == 0 or faces.len > 2) return;
+            self.external_mincho_faces[0] = self.faces[0];
+            for (faces, 0..) |f, i| {
+                self.external_mincho_faces[1 + i] = f;
+                if (self.external_mincho_faces[1 + i].has_wght) {
+                    self.external_mincho_faces[1 + i].setWeight(self.active_weight) catch {
+                        self.external_mincho_faces[1 + i].wght_norm = 0;
+                    };
+                }
+            }
+            self.external_mincho_count = @intCast(1 + faces.len);
+            self.external_mincho = .{ .faces = self.external_mincho_faces[0..self.external_mincho_count] };
+            @memset(std.mem.asBytes(&self.cache), 0);
+        }
+        pub inline fn applyWeight(self: *@This(), weight: u16) void {
+            const w: u16 = if (weight < 300) 300 else if (weight > 700) 700 else weight;
+            if (w == self.active_weight) return;
+            var ok = true;
+            for (self.external_mincho_faces[0..self.external_mincho_count]) |*face| {
+                if (face.has_wght) face.setWeight(w) catch {
+                    ok = false;
+                };
+            }
+            for (self.faces[1..3]) |*face| {
+                if (face.has_wght) face.setWeight(w) catch {
+                    ok = false;
+                };
+            }
+            if (ok) {
+                @memset(std.mem.asBytes(&self.cache), 0);
+                self.active_weight = w;
+            }
         }
         pub fn render(self: *@This(), request: *const protocol.Request) !void {
             const physical = adapter.surface.Surface.init(request.frame[0..request.frame_length], 720, 1280, 1440) orelse return error.Geometry;
@@ -196,7 +237,8 @@ pub fn SizedSession(comptime page_capacity: usize) type {
             style.ruby_gap_px = 0;
             style.margin_x_px = 0;
             const faces = [_]layout.ttf.Face{ self.faces[0], self.faces[@as(usize, style.style_id) + 1] };
-            const family = layout.ttf.Family{ .faces = &faces };
+            self.applyWeight(request.config.appearance.weight);
+            const family = (if (style.style_id == 0) self.external_mincho else self.external_gothic) orelse layout.ttf.Family{ .faces = &faces };
             const list = try layout.layoutParagraph(page_capacity, 4096, 1024, Cache, &self.cache, family, style, request.text[0..request.text_length], "", &.{}, &self.scratch, &self.placed);
             if (centered) {
                 var right: i32 = 0;
@@ -223,6 +265,7 @@ pub fn SizedSession(comptime page_capacity: usize) type {
             if (request.reserved_bottom_px >= target.height) return error.Geometry;
             const screen_height: u16 = @intCast(target.height - request.reserved_bottom_px);
             const config = request.config.*;
+            self.applyWeight(config.appearance.weight);
             var style = config.style;
             style.viewport_width_px = screen_width;
             const status_height = @as(u16, style.body_px) + 2 * @as(u16, config.appearance.status_padding);

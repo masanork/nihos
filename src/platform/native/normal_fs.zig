@@ -87,6 +87,19 @@ const State = struct {
     raw_faulted: bool,
     raw_deadline: u64,
     raw_data: [512]u8,
+    font_phase: Atomic(u32),
+    font_op: u32,
+    font_lba: u32,
+    font_first: u32,
+    font_sectors: u32,
+    font_bytes: u64,
+    font_faces: u16,
+    font_probed: bool,
+    font_valid: bool,
+    font_faulted: bool,
+    font_result: i32,
+    font_deadline: u64,
+    font_data: [512]u8,
     c_workspace: [32768]u8 align(8),
     owner: Owner,
     queues: rpc.Queues,
@@ -436,6 +449,11 @@ fn stepOnce() callconv(.c) u32 {
         nih_sqld_wake(2);
         worked = true;
     }
+    if (s.font_phase.load(.acquire) == 1) {
+        s.font_result = fontCommand(s);
+        s.font_phase.store(2, .release);
+        worked = true;
+    }
     const command = &s.active_command;
     if (s.commands.tryPopInto(command)) {
         s.report.bytes = 0;
@@ -539,6 +557,7 @@ export fn nih_normal_fs_begin(client: u32) callconv(.c) void {
     @memset(bytes[0..lease.bytes], 0);
     const s: *State = @ptrFromInt(allocated);
     s.raw_phase = .init(0);
+    s.font_phase = .init(0);
     s.parent = lease;
     s.client = client;
     s.context = null;
@@ -704,4 +723,119 @@ fn rawCommand(s: *State) i32 {
         return if (s.raw_op == 2 or s.raw_op == 3) -115 else -5;
     }
     return 0;
+}
+
+// Read-only NIHFONT1 partition access for the foreground UI client.
+// Partition type 0xdb must live in MBR entries 1..3 at LBA >= 16384 (strictly
+// disjoint from sqld's 2048..10240 region) and can never be written.
+fn fontReadSector(s: *State, lba: u32) bool {
+    const lease = acquire(s) orelse return false;
+    s.card_controller.io.lease = lease;
+    const ok = blk: {
+        s.card_controller.readSector(lba, &s.font_data) catch break :blk false;
+        break :blk true;
+    };
+    const fenced = release(s, lease);
+    s.card_controller.io.lease = .{};
+    return ok and fenced and s.host_generation == host.generation();
+}
+fn fontCommand(s: *State) i32 {
+    if (s.font_faulted or s.card_controller.sectors == 0 or s.host_generation != host.generation()) return -19;
+    if (s.font_op == 0) {
+        if (s.font_probed) return if (s.font_valid) 0 else -2;
+        if (s.card_controller.sectors < 16386) {
+            s.font_probed = true;
+            s.font_valid = false;
+            return -2;
+        }
+        if (!fontReadSector(s, 0)) return -5;
+        if (s.font_data[510] != 0x55 or s.font_data[511] != 0xaa) {
+            s.font_probed = true;
+            s.font_valid = false;
+            return -2;
+        }
+        var found_first: u32 = 0;
+        var found_count: u32 = 0;
+        for (1..4) |idx| {
+            const entry = s.font_data[446 + idx * 16 ..][0..16];
+            if (entry[4] != 0xdb) continue;
+            const first_lba = std.mem.readInt(u32, entry[8..12], .little);
+            const sector_count = std.mem.readInt(u32, entry[12..16], .little);
+            if (first_lba < 16384 or sector_count < 2) continue;
+            if (first_lba > s.card_controller.sectors or sector_count > s.card_controller.sectors - first_lba) continue;
+            found_first = first_lba;
+            found_count = sector_count;
+            break;
+        }
+        if (found_count == 0) {
+            s.font_probed = true;
+            s.font_valid = false;
+            return -2;
+        }
+        if (!fontReadSector(s, found_first)) return -5;
+        if (!std.mem.eql(u8, s.font_data[0..8], "NIHFONT1") or std.mem.readInt(u32, s.font_data[8..12], .little) != 1) {
+            s.font_probed = true;
+            s.font_valid = false;
+            return -84;
+        }
+        const font_bytes = std.mem.readInt(u64, s.font_data[12..20], .little);
+        const face_count = std.mem.readInt(u16, s.font_data[24..26], .little);
+        const max_bytes: u64 = @as(u64, found_count - 1) * 512;
+        if (font_bytes == 0 or font_bytes > max_bytes or face_count == 0 or face_count > 8) {
+            s.font_probed = true;
+            s.font_valid = false;
+            return -84;
+        }
+        s.font_first = found_first;
+        s.font_sectors = found_count;
+        s.font_bytes = font_bytes;
+        s.font_faces = face_count;
+        s.font_valid = true;
+        s.font_probed = true;
+        return 0;
+    }
+    if (s.font_op == 1) {
+        if (!s.font_valid or s.font_lba < s.font_first or s.font_lba >= s.font_first + s.font_sectors) return -13;
+        if (!fontReadSector(s, s.font_lba)) return -5;
+        return 0;
+    }
+    return -22;
+}
+fn fontExchange(s: *State, op: u32, lba: u32) i32 {
+    if (s.font_faulted or s.font_phase.load(.acquire) != 0) return -5;
+    s.font_op = op;
+    s.font_lba = lba;
+    s.font_deadline = calls.nowTicks() + 1000;
+    s.font_phase.store(1, .release);
+    nih_normal_fs_wake();
+    while (s.font_phase.load(.acquire) == 1) {
+        if (calls.nowTicks() > s.font_deadline) {
+            s.font_faulted = true;
+            return -115;
+        }
+        _ = calls.sleep(1);
+    }
+    const result = s.font_result;
+    return result;
+}
+export fn nih_normal_font_info(out_first: *u32, out_sectors: *u32, out_bytes: *u64, out_faces: *u16) callconv(.c) i32 {
+    const s = state() orelse return -19;
+    if (s.client == 0 or caller() != s.client) return -13;
+    const rc = fontExchange(s, 0, 0);
+    if (rc == 0) {
+        out_first.* = s.font_first;
+        out_sectors.* = s.font_sectors;
+        out_bytes.* = s.font_bytes;
+        out_faces.* = s.font_faces;
+    }
+    s.font_phase.store(0, .release);
+    return rc;
+}
+export fn nih_normal_font_read(lba: u32, out: *[512]u8) callconv(.c) i32 {
+    const s = state() orelse return -19;
+    if (s.client == 0 or caller() != s.client) return -13;
+    const rc = fontExchange(s, 1, lba);
+    if (rc == 0) out.* = s.font_data;
+    s.font_phase.store(0, .release);
+    return rc;
 }

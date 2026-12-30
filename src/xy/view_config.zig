@@ -43,6 +43,7 @@ const word_status_foreground linksection(data_section) = "status-foreground".*;
 const word_status_padding linksection(data_section) = "status-padding".*;
 const word_theme linksection(data_section) = "theme".*;
 const word_vertical linksection(data_section) = "vertical".*;
+const word_weight linksection(data_section) = "weight".*;
 pub const Error = error{ UnknownOption, InvalidValue };
 pub const Value = union(enum) { number: i32, symbol: []const u8, boolean: bool };
 pub const Appearance = struct {
@@ -55,6 +56,7 @@ pub const Appearance = struct {
     cursor_width: u8 = 2,
     status_padding: u8 = 4,
     linear_blend: bool = false,
+    weight: u16 = 400,
 };
 pub const Config = struct {
     style: Style = .{},
@@ -113,6 +115,8 @@ pub const Config = struct {
                 .boolean => |b| b,
                 else => return error.InvalidValue,
             };
+        } else if (eq(key, &word_weight)) {
+            next.appearance.weight = @intCast(try number(value, 300, 700));
         } else return error.UnknownOption;
         self.* = next;
     }
@@ -132,6 +136,7 @@ pub const Config = struct {
         if (eq(key, &word_font)) return .{ .symbol = if (self.style.style_id == 0) &word_bunsen_mincho else &word_bunsen_gothic };
         if (eq(key, &word_direction)) return .{ .symbol = if (self.style.axis == 0) &word_horizontal else &word_vertical };
         if (eq(key, &word_linear_blend)) return .{ .boolean = self.appearance.linear_blend };
+        if (eq(key, &word_weight)) return .{ .number = self.appearance.weight };
         return error.UnknownOption;
     }
 };

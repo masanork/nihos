@@ -4195,6 +4195,12 @@ test "view options share an atomic typed contract and survive GC" {
     try expectValue(&vm, &host, "(view/get #:font)", "bunsen-mincho");
     try expectValue(&vm, &host, "(view/set! #:linear-blend #t #:margin-x 32)", "2");
     try expectValue(&vm, &host, "(view/get #:linear-blend)", "#t");
+    try expectValue(&vm, &host, "(view/get #:weight)", "400");
+    try expectValue(&vm, &host, "(view/set! #:weight 700)", "3");
+    try expectValue(&vm, &host, "(view/get #:weight)", "700");
+    try std.testing.expectError(error.Type, vm.evaluate("(view/set! #:weight 299)", &host, &output));
+    try std.testing.expectError(error.Type, vm.evaluate("(view/set! #:weight 701)", &host, &output));
+    try expectValue(&vm, &host, "(view/get #:weight)", "700");
 }
 
 test "app capability, callback roots, replacement and atomic plot options" {

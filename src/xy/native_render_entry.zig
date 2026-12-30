@@ -17,10 +17,41 @@ fn readingPack() catalog.Error!catalog.Pack {
 }
 const protocol = @import("render_protocol.zig");
 const ttf = @import("viewport_layout").ttf;
+const paged_font = @import("viewport_layout").paged_font;
+pub const PagedFontCache = paged_font.PagedReader(4096, 64);
 const mincho: []const u8 = @embedFile("fonts/mincho.ttf");
 const gothic: []const u8 = @embedFile("fonts/gothic.ttf");
 pub export fn nih_xy_render_bytes() callconv(.c) usize {
     return @sizeOf(Workspace);
+}
+pub export fn nih_xy_render_paged_font_bytes() callconv(.c) usize {
+    return @sizeOf(PagedFontCache);
+}
+pub export fn nih_xy_render_attach_paged_font(
+    workspace_bytes: [*]u8,
+    cache_bytes: [*]u8,
+    cache_length: usize,
+    read_sector: paged_font.ReadSectorFn,
+    ctx: *anyopaque,
+    base_lba: u32,
+    sector_count: u32,
+    font_bytes: u64,
+    face_count: u16,
+) callconv(.c) bool {
+    if (cache_length < @sizeOf(PagedFontCache) or @intFromPtr(cache_bytes) % @alignOf(PagedFontCache) != 0) return false;
+    const owner: *Workspace = @ptrCast(@alignCast(workspace_bytes));
+    const cache: *PagedFontCache = @ptrCast(@alignCast(cache_bytes));
+    cache.initInPlace(read_sector, ctx, base_lba, sector_count, font_bytes);
+    const reader = cache.sliceReader();
+    const actual_count = ttf.Face.collectionCount(reader) catch return false;
+    const count: usize = @min(2, @min(@as(usize, face_count), actual_count));
+    if (count == 0) return false;
+    var faces: [2]ttf.Face = undefined;
+    for (0..count) |i| {
+        faces[i] = ttf.Face.initFace(reader, @intCast(i)) catch return false;
+    }
+    owner.renderer.attachExternalMincho(faces[0..count]);
+    return true;
 }
 pub export fn nih_xy_render_init(bytes: [*]u8, length: usize) callconv(.c) bool {
     if (length < @sizeOf(Workspace) or @intFromPtr(bytes) % @alignOf(Workspace) != 0) return false;

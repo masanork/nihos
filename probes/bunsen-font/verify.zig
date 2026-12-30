@@ -1,7 +1,8 @@
 //! Host verification tool for real BunsenMincho-VF.otc (.otc, variable fvar/avar/gvar+IUP,
 //! IVS/IVD, Plane-16 PUP, and full 70,782-glyph decode scan).
 const std = @import("std");
-const ttf = @import("ttf");
+const paged_font = @import("paged_font");
+const ttf = paged_font.ttf;
 
 fn renderInk(
     face: *const ttf.Face,
@@ -181,4 +182,62 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
     std.log.info("SUMMARY: glyphs={d} total_errors={d} max_norm_pts={d} over_1024={d} max_glyf_bytes={d} ink_order_ok={}", .{ total_glyphs, total_errors, max_norm_pts, over_1024, max_glyf_len, ink_order_ok });
     if (total_errors != 0 or !ink_order_ok) return error.VerificationFailed;
+
+    // 6. Verify PagedReader(4096, 64) parity against direct slice reads for 口/葛+E0102/U+10022A.
+    const MemDisk = struct {
+        bytes: []const u8,
+        fn read(ctx: *anyopaque, lba: u32, out: *[512]u8) callconv(.c) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (lba < 16384) return false;
+            const rel = lba - 16384;
+            if (rel == 0) {
+                const hdr = paged_font.Header{ .font_bytes = self.bytes.len, .face_count = 2 };
+                hdr.encode(out);
+                return true;
+            }
+            const off = @as(usize, rel - 1) * 512;
+            if (off >= self.bytes.len) {
+                @memset(out, 0);
+                return true;
+            }
+            const copy = @min(512, self.bytes.len - off);
+            @memcpy(out[0..copy], self.bytes[off..][0..copy]);
+            if (copy < 512) @memset(out[copy..], 0);
+            return true;
+        }
+    };
+    const Pager = paged_font.PagedReader(4096, 64);
+    const pager = try alloc.create(Pager);
+    var mem_disk = MemDisk{ .bytes = slice };
+    const total_sectors: u32 = @intCast(1 + (slice.len + 511) / 512);
+    pager.initInPlace(MemDisk.read, &mem_disk, 16384, total_sectors, slice.len);
+    const p_reader = pager.sliceReader();
+    var p_face0 = try ttf.Face.initFace(p_reader, 0);
+    var p_face1 = try ttf.Face.initFace(p_reader, 1);
+    var p_alpha: [128 * 128]u8 = undefined;
+    const p_family = ttf.Family{ .faces = &[_]ttf.Face{ p_face0, p_face1 } };
+    const direct_family = ttf.Family{ .faces = &[_]ttf.Face{ face0, face1 } };
+    const parity_cases = [_]struct { base: u21, ivs: u21 }{
+        .{ .base = 0x53E3, .ivs = 0 },
+        .{ .base = 0x845B, .ivs = 0xE0102 },
+        .{ .base = 0x10022A, .ivs = 0 },
+    };
+    for ([_]u16{ 400, 700 }) |w| {
+        try p_face0.setWeight(w);
+        try p_face1.setWeight(w);
+        try face0.setWeight(w);
+        try face1.setWeight(w);
+        for (parity_cases) |pc| {
+            const dr = (try direct_family.resolve(pc.base, pc.ivs)) orelse return error.GlyphNotFound;
+            const pr = (try p_family.resolve(pc.base, pc.ivs)) orelse return error.GlyphNotFound;
+            if (dr.layer_index != pr.layer_index or dr.glyph_id != pr.glyph_id) return error.VerificationFailed;
+            const df = if (dr.layer_index == 0) &face0 else &face1;
+            const pf = if (pr.layer_index == 0) &p_face0 else &p_face1;
+            const dh = try bitmapHash(df, dr.glyph_id, 48, &scratch, &pts, &alpha);
+            const ph = try bitmapHash(pf, pr.glyph_id, 48, &scratch, &pts, &p_alpha);
+            if (dh != ph) return error.VerificationFailed;
+        }
+    }
+    std.log.info("[6] PagedReader(4096, 64) parity OK: hits={d} misses={d} sector_reads={d}", .{ pager.hits, pager.misses, pager.sector_reads });
+    if (pager.hits == 0 or pager.io_errors != 0) return error.VerificationFailed;
 }
