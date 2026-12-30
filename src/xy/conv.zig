@@ -566,7 +566,9 @@ test "bunsetsu DP conversion with real SKK-S dictionary" {
 /// Caller owns the engine and an unchanged pinned dictionary until completion.
 pub const SlicedConversion = struct {
     pub const Progress = enum { pending, waiting, complete, cancelled };
-    const Phase = enum { scan, backtrack, populate, complete, cancelled };
+    // Sparse discriminants prevent LLVM from lowering step()'s phase dispatch
+    // into an unguarded RV32 jump table when inlined into Runtime.pollPort.
+    const Phase = enum(u8) { cancelled = 0, complete = 1, scan = 4, backtrack = 16, populate = 64 };
     phase: Phase = .cancelled,
     i: usize = 0,
     j: usize = 1,

@@ -69,7 +69,7 @@ pub const Bridge = struct {
                     self.stopping = true;
                 } else {
                     self.page.attach(1, self.response.size) catch return self.fence();
-                    self.adapter = .{ .coordinator = &self.page };
+                    self.adapter.initInPlace(&self.page);
                     self.runtime.initInPlace(&self.adapter);
                     self.port = self.runtime.port();
                     if (!self.stopping) {

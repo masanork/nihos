@@ -22,8 +22,10 @@ pub const Adapter = struct {
     };
     const Answer = struct { key: Key = .{}, found: bool = false };
     const Full = struct { key: Key = .{}, result: candidates = .{} };
+    const LookupSlot = union { inactive: void, active: nfst.Lookup };
     coordinator: *pages.Coordinator,
-    lookup_state: ?nfst.Lookup = null,
+    lookup_active: bool = false,
+    lookup_storage: LookupSlot = .{ .inactive = {} },
     query: Key = .{},
     query_full: bool = false,
     answers: [128]Answer = @splat(.{}),
@@ -33,8 +35,19 @@ pub const Adapter = struct {
     failure: ?anyerror = null,
     cancelled: bool = false,
 
+    pub inline fn initInPlace(self: *Adapter, coordinator: *pages.Coordinator) void {
+        self.coordinator = coordinator;
+        self.lookup_active = false;
+        self.lookup_storage = .{ .inactive = {} };
+        self.query.len = 0;
+        self.query_full = false;
+        self.answer_count = 0;
+        self.full_count = 0;
+        self.failure = null;
+        self.cancelled = false;
+    }
     pub fn beginConversion(self: *Adapter) linksection(ime_code) void {
-        if (self.lookup_state != null) {
+        if (self.lookup_active) {
             self.failure = error.Busy;
             return;
         }
@@ -45,10 +58,10 @@ pub const Adapter = struct {
     }
     pub fn conversionError(self: *const Adapter) linksection(ime_code) anyerror!void {
         if (self.failure) |err| return err;
-        if (self.lookup_state != null) return error.WouldBlock;
+        if (self.lookup_active) return error.WouldBlock;
     }
     fn start(self: *Adapter, key: []const u8, full: bool) linksection(ime_code) void {
-        if (self.failure != null or self.lookup_state != null) return;
+        if (self.failure != null or self.lookup_active) return;
         if (key.len == 0 or key.len > 64) {
             self.failure = error.Capacity;
             return;
@@ -59,20 +72,24 @@ pub const Adapter = struct {
         }
         self.query.set(key);
         self.query_full = full;
-        self.lookup_state = nfst.Lookup.begin(self.coordinator, key) catch |err| {
+        // SAFETY: beginInPlace initializes active lookup storage before lookup_active becomes true.
+        self.lookup_storage = .{ .active = undefined };
+        self.lookup_storage.active.beginInPlace(self.coordinator, key) catch |err| {
+            self.lookup_storage = .{ .inactive = {} };
             self.failure = err;
             return;
         };
+        self.lookup_active = true;
     }
     pub fn contains(self: *Adapter, key: []const u8) linksection(ime_code) bool {
-        if (self.failure != null or self.lookup_state != null) return false;
+        if (self.failure != null or self.lookup_active) return false;
         for (self.answers[0..self.answer_count]) |*a| if (a.key.matches(key)) return a.found;
         for (self.full[0..self.full_count]) |*a| if (a.key.matches(key)) return a.result.count != 0;
         self.start(key, false);
         return false;
     }
     pub fn lookup(self: *Adapter, key: []const u8, out: [][]const u8) linksection(ime_code) usize {
-        if (self.failure != null or self.lookup_state != null) return 0;
+        if (self.failure != null or self.lookup_active) return 0;
         for (self.full[0..self.full_count]) |*a| if (a.key.matches(key)) {
             const count = @min(out.len, a.result.count);
             for (0..count) |i| out[i] = a.result.slice(i);
@@ -83,43 +100,62 @@ pub const Adapter = struct {
     }
     pub fn step(self: *Adapter, budget: usize) linksection(ime_code) anyerror!nfst.Progress {
         if (self.failure) |err| return err;
-        const l = if (self.lookup_state) |*value| value else return error.NotReady;
+        if (!self.lookup_active) return error.NotReady;
+        const l = &self.lookup_storage.active;
         const state = l.step(budget) catch |err| {
             self.failure = err;
             return err;
         };
         if (state == .complete) {
-            const result = try l.candidates();
+            const result = try l.candidatesPtr();
             if (self.query_full) {
-                self.full[self.full_count] = .{ .key = self.query, .result = result };
+                const slot = &self.full[self.full_count];
+                slot.key = self.query;
+                slot.result.count = result.count;
+                slot.result.truncated = result.truncated;
+                for (0..result.count) |i| {
+                    const len = result.lengths[i];
+                    slot.result.lengths[i] = len;
+                    @memcpy(slot.result.bytes[i][0..len], result.bytes[i][0..len]);
+                }
                 self.full_count += 1;
             } else {
                 self.answers[self.answer_count] = .{ .key = self.query, .found = result.count != 0 };
                 self.answer_count += 1;
             }
-            self.lookup_state = null;
+            self.lookup_active = false;
+            self.lookup_storage = .{ .inactive = {} };
         } else if (state == .cancelled and l.request() == null) {
-            self.lookup_state = null;
+            self.lookup_active = false;
+            self.lookup_storage = .{ .inactive = {} };
         }
         return state;
     }
     pub fn request(self: *const Adapter) linksection(ime_code) ?pages.Request {
-        if (self.lookup_state) |*value| return value.request();
+        if (self.lookup_active) return self.lookup_storage.active.request();
         return null;
     }
     pub fn supply(self: *Adapter, req: pages.Request, bytes: ?[]const u8) linksection(ime_code) anyerror!void {
-        const l = if (self.lookup_state) |*value| value else return error.Denied;
+        if (!self.lookup_active) return error.Denied;
+        const l = &self.lookup_storage.active;
         l.supply(req, bytes) catch |err| {
             self.failure = err;
             return err;
         };
-        if (self.cancelled) self.lookup_state = null;
+        if (self.cancelled) {
+            self.lookup_active = false;
+            self.lookup_storage = .{ .inactive = {} };
+        }
     }
     pub fn cancel(self: *Adapter) linksection(ime_code) anyerror!void {
         self.cancelled = true;
-        if (self.lookup_state) |*value| {
-            try value.cancel();
-            if (value.request() == null) self.lookup_state = null;
+        if (self.lookup_active) {
+            const l = &self.lookup_storage.active;
+            try l.cancel();
+            if (l.request() == null) {
+                self.lookup_active = false;
+                self.lookup_storage = .{ .inactive = {} };
+            }
         }
     }
 };
