@@ -341,6 +341,15 @@ test "portrait card scene renders synthetic data and returns on touch" {
     files_kb_req.keyboard = 1;
     try reading.renderPortrait(instance, &files_kb_req, pack);
     try reading.render(instance, &files_kb_req, pack);
+    nav.home();
+    nav.wifi_status = .connected;
+    nav.wifi_ip = 0xc0a80122;
+    nav.file_input_active = false;
+    const preview_body = "一行目の日本語テキスト\n二行目のメモ";
+    var home_req = request;
+    home_req.text = preview_body.ptr;
+    home_req.text_length = preview_body.len;
+    try reading.render(instance, &home_req, pack);
     try std.testing.expectEqualSlices(u8, &(@as([16]u8, @splat(0xa5))), pixels[pixels.len - 16 ..]);
 }
 
