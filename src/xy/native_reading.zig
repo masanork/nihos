@@ -663,20 +663,111 @@ pub inline fn render(instance: *Session, request: *const protocol.Request, pack:
         },
         .home => {
             const N = @import("navigation.zig").State;
+            const docmod = @import("document.zig");
             try label(instance, target, 48, 36, "xy", 48, 0x2147);
             try label(instance, target, 180, 54, "読む。書く。試す。", 32, 0x2147);
             try homeStatus(instance, target, nav, 760, 44, true);
             try label(instance, target, 48, 114, "本は「ファイルを開く」から読めます。", 22, 0x528a);
             const doc_hint = if (nav.doc_name_len > 0) nav.docNameSlice() else "*scratch*";
             const titles = [_][]const u8{ "n  文書を書く・再開", "f  ファイルを開く", "s  設定" };
-            const hints = [_][]const u8{ doc_hint, "保存文書・内蔵の本（草枕 / SICP ほか）", "表示・Wi-Fi・認証情報" };
+            const hints = [_][]const u8{ doc_hint, "保存文書・内蔵の本", "表示・Wi-Fi・認証情報" };
             for (titles, 0..) |title, i| {
                 const y: i32 = @intCast(N.landscape_home_top + @as(u32, @intCast(i)) * N.landscape_home_pitch);
                 const selected = nav.home_selection == i;
                 _ = target.fillRect(@intCast(N.landscape_home_x), y, N.landscape_home_width, N.landscape_home_card_height, if (selected) 0x2147 else 0xffff);
-                try label(instance, target, @intCast(N.landscape_home_x + 32), y + 28, title, 32, if (selected) 0xffff else 0x2147);
-                try label(instance, target, @intCast(N.landscape_home_x + 32), y + 76, hints[i], 22, if (selected) 0xdf1a else 0x528a);
+                try label(instance, target, @intCast(N.landscape_home_x + 28), y + 32, title, 30, if (selected) 0xffff else 0x2147);
+                try label(instance, target, @intCast(N.landscape_home_x + 28), y + 84, hints[i], 20, if (selected) 0xdf1a else 0x528a);
             }
+
+            // Right column card 0: live document preview (tap opens editor).
+            const rx: i32 = @intCast(N.landscape_home_right_x);
+            const rw: u32 = N.landscape_home_right_width;
+            _ = target.fillRect(rx, @intCast(N.landscape_home_doc_y), rw, N.landscape_home_doc_height, 0xffff);
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_doc_y + 16), "現在の文書", 18, 0x528a);
+            var doc_title_buf: [96]u8 = undefined;
+            const doc_title = try std.fmt.bufPrint(&doc_title_buf, "{s}{s}  ({d} B){s}", .{
+                doc_hint,
+                if (nav.doc_dirty) " *" else "",
+                request.text_length,
+                if (request.ruby_count > 0) " [ruby]" else "",
+            });
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_doc_y + 40), doc_title, 24, 0x2147);
+            _ = target.fillRect(rx + 24, @intCast(N.landscape_home_doc_y + 76), rw - 48, 2, 0xdf1a);
+            if (request.text_length == 0) {
+                try label(instance, target, rx + 24, @intCast(N.landscape_home_doc_y + 92), "まだ本文はありません。タップして書き始められます。", 20, 0x528a);
+            } else {
+                const body = request.text[0..request.text_length];
+                var pos: usize = 0;
+                var line_idx: usize = 0;
+                while (pos < body.len and line_idx < 4) : (line_idx += 1) {
+                    const start = pos;
+                    var clusters: usize = 0;
+                    while (pos < body.len and body[pos] != '\n' and clusters < 22) : (clusters += 1) {
+                        const next = docmod.nextClusterEnd(body, pos) catch break;
+                        if (next <= pos) break;
+                        pos = next;
+                    }
+                    const line_slice = body[start..pos];
+                    if (line_slice.len > 0) {
+                        try label(instance, target, rx + 24, @intCast(N.landscape_home_doc_y + 90 + @as(u32, @intCast(line_idx)) * 30), line_slice, 20, 0x2147);
+                    }
+                    if (pos < body.len and body[pos] == '\n') {
+                        pos += 1;
+                    } else {
+                        while (pos < body.len and body[pos] != '\n') : (pos += 1) {}
+                        if (pos < body.len and body[pos] == '\n') pos += 1;
+                    }
+                }
+            }
+
+            // Right column card 1: resume reading (tap opens reader).
+            _ = target.fillRect(rx, @intCast(N.landscape_home_read_y), rw, N.landscape_home_read_height, 0xffff);
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_read_y + 14), "読書を再開  /  r", 18, 0x528a);
+            const book_label = if (nav.book < book_titles.len) book_titles[nav.book] else book_titles[0];
+            const chapter_title = if (nav.book < 4 and nav.chapter < nav.chapter_count[nav.book])
+                if (pack.chapter(nav.book, nav.chapter)) |ch| ch.title else |_| ""
+            else
+                "";
+            var read_buf: [128]u8 = undefined;
+            const read_line = if (nav.text_length > 0 and chapter_title.len > 0) blk: {
+                const pct = @as(u64, nav.offset) * 100 / nav.text_length;
+                break :blk try std.fmt.bufPrint(&read_buf, "{s} / {s} ({d}%)", .{ book_label, chapter_title, pct });
+            } else if (nav.text_length > 0) blk: {
+                const pct = @as(u64, nav.offset) * 100 / nav.text_length;
+                break :blk try std.fmt.bufPrint(&read_buf, "{s} ({d}%)", .{ book_label, pct });
+            } else if (chapter_title.len > 0)
+                try std.fmt.bufPrint(&read_buf, "{s} / {s}", .{ book_label, chapter_title })
+            else
+                book_label;
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_read_y + 44), read_line, 22, 0x2147);
+
+            // Right column card 2: network and display status (tap opens Wi-Fi or Settings).
+            _ = target.fillRect(rx, @intCast(N.landscape_home_status_y), rw, N.landscape_home_status_height, 0xffff);
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_status_y + 14), "ネットワーク・表示", 18, 0x528a);
+            var net_buf: [40]u8 = undefined;
+            const net_line: []const u8 = if (nav.wifi_ip != 0)
+                try std.fmt.bufPrint(&net_buf, "{d}.{d}.{d}.{d}", .{
+                    nav.wifi_ip >> 24,
+                    (nav.wifi_ip >> 16) & 255,
+                    (nav.wifi_ip >> 8) & 255,
+                    nav.wifi_ip & 255,
+                })
+            else switch (nav.wifi_status) {
+                .connected => "Wi-Fi 接続中",
+                .connecting => "Wi-Fi 接続試行中",
+                .failed => "Wi-Fi エラー",
+                .disconnected => "Wi-Fi 未接続",
+                .unavailable => "Wi-Fi 利用不可",
+            };
+            var status_buf: [112]u8 = undefined;
+            const status_line = try std.fmt.bufPrint(&status_buf, "{s}  |  {d}px {s} {s}", .{
+                net_line,
+                config.style.body_px,
+                if (config.style.style_id == 0) "明朝" else "ゴシック",
+                if (config.style.axis == 0) "横書き" else "縦書き",
+            });
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_status_y + 44), status_line, 22, 0x2147);
+
             try footer(instance, target, false, false);
         },
         .chapters => {

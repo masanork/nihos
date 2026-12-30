@@ -225,6 +225,7 @@ pub const State = struct {
                         self.screen = .settings;
                     },
                     'r', 'R' => self.screen = .reading,
+                    't', 'T' => self.screen = .ssh,
                     else => {},
                 },
                 else => {},
@@ -332,10 +333,18 @@ pub const State = struct {
     pub const portrait_home_pitch: u32 = 180;
     pub const portrait_home_card_height: u32 = 152;
     pub const landscape_home_x: u32 = 48;
-    pub const landscape_home_width: u32 = 1184;
-    pub const landscape_home_top: u32 = 180;
-    pub const landscape_home_pitch: u32 = 148;
-    pub const landscape_home_card_height: u32 = 124;
+    pub const landscape_home_width: u32 = 572;
+    pub const landscape_home_top: u32 = 176;
+    pub const landscape_home_pitch: u32 = 154;
+    pub const landscape_home_card_height: u32 = 136;
+    pub const landscape_home_right_x: u32 = 656;
+    pub const landscape_home_right_width: u32 = 576;
+    pub const landscape_home_doc_y: u32 = 176;
+    pub const landscape_home_doc_height: u32 = 220;
+    pub const landscape_home_read_y: u32 = 414;
+    pub const landscape_home_read_height: u32 = 96;
+    pub const landscape_home_status_y: u32 = 528;
+    pub const landscape_home_status_height: u32 = 92;
     pub const files_books_landscape_x: u32 = 812;
     pub const files_books_landscape_y: u32 = 258;
     pub const files_books_landscape_width: u32 = 420;
@@ -443,6 +452,15 @@ pub const State = struct {
                         self.home_selection = @intCast(index);
                         self.activateHome();
                     }
+                } else if (x >= landscape_home_right_x and x < landscape_home_right_x + landscape_home_right_width) {
+                    if (y >= landscape_home_doc_y and y < landscape_home_doc_y + landscape_home_doc_height) {
+                        self.screen = .document;
+                    } else if (y >= landscape_home_read_y and y < landscape_home_read_y + landscape_home_read_height) {
+                        self.screen = .reading;
+                    } else if (y >= landscape_home_status_y and y < landscape_home_status_y + landscape_home_status_height) {
+                        self.return_screen = .home;
+                        self.screen = if (self.wifi_status != .unavailable) .wifi else .settings;
+                    }
                 }
             },
             .files => if (!self.file_input_active and x >= files_books_landscape_x and x < files_books_landscape_x + files_books_landscape_width and y >= files_books_landscape_y) {
@@ -544,18 +562,36 @@ test "portrait home cards select document, files, and settings and gaps do nothi
     try std.testing.expectEqual(Screen.home, state.screen);
 }
 
-test "SSH is removed from home menu but direct SSH screen still returns home" {
+test "SSH is hidden from home UI while keeping keyboard shortcut" {
     var view: config.Config = .{};
     var state: State = .{};
     state.home();
-    state.handle(.{ .text = 't' }, &view);
-    try std.testing.expectEqual(Screen.home, state.screen);
     state.home_selection = 2;
     state.handle(.down, &view);
     try std.testing.expectEqual(@as(u8, 2), state.home_selection);
-    state.screen = .ssh;
+    state.handle(.{ .text = 't' }, &view);
+    try std.testing.expectEqual(Screen.ssh, state.screen);
     state.handle(.escape, &view);
     try std.testing.expectEqual(Screen.home, state.screen);
+}
+
+test "landscape home right-column cards open document, reading, and wifi or settings" {
+    var view: config.Config = .{};
+    var state: State = .{};
+    state.home();
+    state.touch(State.landscape_home_right_x + 20, State.landscape_home_doc_y + 20, &view);
+    try std.testing.expectEqual(Screen.document, state.screen);
+    state.home();
+    state.touch(State.landscape_home_right_x + 20, State.landscape_home_read_y + 20, &view);
+    try std.testing.expectEqual(Screen.reading, state.screen);
+    state.home();
+    state.wifi_status = .unavailable;
+    state.touch(State.landscape_home_right_x + 20, State.landscape_home_status_y + 20, &view);
+    try std.testing.expectEqual(Screen.settings, state.screen);
+    state.home();
+    state.wifi_status = .connected;
+    state.touch(State.landscape_home_right_x + 20, State.landscape_home_status_y + 20, &view);
+    try std.testing.expectEqual(Screen.wifi, state.screen);
 }
 
 test "certification screen opens from settings and returns" {
