@@ -444,6 +444,9 @@ noinline fn stop(err: anyerror, now: ?u64) linksection(if (@hasDecl(options, "xy
         phase = .failed;
         return;
     }
+    if (configuration.mode == .forget or configuration.mode == .scan_only) {
+        configuration.* = .{};
+    }
     // Retry indefinitely with bounded delay and no retained addresses/output.
     const seconds: u64 = @min(@as(u64, 60), @as(u64, 1) << @as(u6, @intCast(@min(failures, 6))));
     failures +|= 1;
@@ -714,7 +717,11 @@ pub fn snapshot() Report {
     var result = report;
     result.phase = @backingInt(phase);
     result.station = @backingInt(client.phase);
-    result.configured = @intFromBool(configuration.mode != .disabled);
+    result.configured = @intFromBool(switch (configuration.mode) {
+        .disabled, .forget, .scan_only => false,
+        .auto_saved => client.has_saved_network or client.phase == .connect or client.phase == .link or client.phase == .lease,
+        .saved, .network, .persist_network => true,
+    });
     result.capabilities = client.peer_capabilities;
     result.bluetooth_status = client.bluetooth_status;
     if (c6_offload and offload_active) {
@@ -748,6 +755,39 @@ pub fn configure(join: hosted.Join) !void {
     try configuration.set(join);
     nih_c6_reset(0);
     startAttempt(now);
+}
+
+pub inline fn forget() !void {
+    try configure(.forget);
+}
+
+pub inline fn startScan() !void {
+    if (phase == .off) return error.NotStarted;
+    if (phase == .active and client.phase == .done and client.wifi_started) {
+        const now = clock.counter() orelse return error.Clock;
+        if (client.requestScan(now)) {
+            limit = now +| 20_000_000;
+            return;
+        }
+        return error.Busy;
+    }
+    try configure(.scan_only);
+}
+
+pub inline fn currentSsid() []const u8 {
+    return if (phase != .off) client.saved_ssid[0..client.saved_ssid_len] else "";
+}
+
+pub inline fn hasSavedNetwork() bool {
+    return phase != .off and client.has_saved_network;
+}
+
+pub inline fn scanPhase() hosted.ScanPhase {
+    return if (phase != .off) client.scan_phase else .idle;
+}
+
+pub inline fn scanAps() []const hosted.ScanAp {
+    return if (phase != .off) client.scan_aps[0..client.scan_count] else &.{};
 }
 
 /// Called after the station's own tx() maintenance. Shares its monotonic epoch;

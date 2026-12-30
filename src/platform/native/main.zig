@@ -1124,7 +1124,13 @@ export fn nih_native_main() linksection(if (native_sqld) ".flash.sqldtext" else 
     }
     if (options.network) {
         print("Wi-Fi starting (exclusive SDIO, lease maintenance enabled)\n");
-        if (!network_config.enabled) print("Wi-Fi unconfigured: waiting for settings\n");
+        if (!network_config.enabled) {
+            if (@hasDecl(options, "xy_workspace") and options.xy_workspace) {
+                print("Wi-Fi starting (checking saved C6 settings)\n");
+            } else {
+                print("Wi-Fi unconfigured: waiting for settings\n");
+            }
+        }
         const network_backing = if ((@hasDecl(options, "experimental_tcp") and options.experimental_tcp) or (@hasDecl(options, "experimental_udp") and options.experimental_udp)) blk: {
             const region = @import("sqld_layout.zig");
             comptime {
@@ -1173,7 +1179,7 @@ export fn nih_native_main() linksection(if (native_sqld) ".flash.sqldtext" else 
             }
             break :blk @as(*align(64) [network.storage_bytes]u8, @ptrFromInt(region.network_experiment));
         } else ui.serviceBacking(network.storage_bytes);
-        network.begin(ui.timer(), if (!network_config.enabled) .disabled else if (network_config.saved) .saved else .{ .network = .{ .ssid = &network_config.ssid, .password = &network_config.password } }, network_backing);
+        network.begin(ui.timer(), if (!network_config.enabled) (if (@hasDecl(options, "xy_workspace") and options.xy_workspace) .auto_saved else .disabled) else if (network_config.saved) .saved else .{ .network = .{ .ssid = &network_config.ssid, .password = &network_config.password } }, network_backing);
     }
     if (options.console_live and options.boot_fast) board_devices.begin(ui.timer(), display_panel);
     stageBegin(.cores);
@@ -1884,10 +1890,23 @@ fn serviceWifiSettings() linksection(".flash.xytext") void {
         model.setWifiStatus(.failed, 0);
         return;
     }
-    if (model.nav.wifi_apply_failed) return;
-    const state = network.snapshot();
-    const status: text_console.scratch.navigation.WifiStatus = if (state.ip != 0) .connected else if (state.configured == 0) .disconnected else if (state.error_code != 0) .failed else .connecting;
-    model.setWifiStatus(status, state.ip);
+    if (!model.nav.wifi_apply_failed) {
+        const state = network.snapshot();
+        const status: text_console.scratch.navigation.WifiStatus = if (state.ip != 0) .connected else if (state.configured == 0) .disconnected else if (state.error_code != 0) .failed else .connecting;
+        model.setWifiStatus(status, state.ip);
+        model.setWifiDetails(network.currentSsid(), network.hasSavedNetwork());
+        const scan_state: text_console.scratch.navigation.WifiScanState = switch (network.scanPhase()) {
+            .idle => .idle,
+            .starting, .waiting, .get_num, .get_record => .scanning,
+            .done => .ready,
+            .failed => .failed,
+        };
+        model.setWifiScan(scan_state, network.scanAps());
+    }
+    if (options.console_live and options.boot_fast) {
+        const dev = board_devices.snapshot();
+        model.setClock(dev.rtc_valid != 0, @intCast(dev.year), @intCast(dev.month), @intCast(dev.day), @intCast(dev.hour), @intCast(dev.minute));
+    }
 }
 
 const ForegroundTimerIo = struct {

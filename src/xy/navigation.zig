@@ -8,6 +8,43 @@ const dark_name linksection(config.data_section) = "dark".*;
 const light_name linksection(config.data_section) = "light".*;
 pub const Screen = enum(u8) { document, home, chapters, reading, settings, credits, examples, exercise, card_view, certification, ssh, wifi };
 pub const WifiStatus = enum(u8) { unavailable, disconnected, connecting, connected, failed };
+pub const WifiScanState = enum(u8) { idle, scanning, ready, failed };
+pub const WifiScanEntry = struct {
+    ssid: [32]u8 = @splat(0),
+    ssid_len: u8 = 0,
+    rssi: i8 = -127,
+    open: bool = false,
+    pub fn slice(self: *const WifiScanEntry) []const u8 {
+        return self.ssid[0..self.ssid_len];
+    }
+};
+pub const CalendarTime = struct { year: u16, month: u8, day: u8, hour: u8, minute: u8 };
+pub inline fn utcToJst(year: u16, month: u8, day: u8, hour: u8, minute: u8) CalendarTime {
+    var y = year;
+    var m = month;
+    var d = day;
+    var h: u16 = @as(u16, hour) + 9;
+    if (h >= 24) {
+        h -= 24;
+        d += 1;
+        const is_leap = (y % 4 == 0 and y % 100 != 0) or (y % 400 == 0);
+        const dim: u8 = switch (m) {
+            1, 3, 5, 7, 8, 10, 12 => 31,
+            4, 6, 9, 11 => 30,
+            2 => if (is_leap) 29 else 28,
+            else => 31,
+        };
+        if (d > dim) {
+            d = 1;
+            m += 1;
+            if (m > 12) {
+                m = 1;
+                y += 1;
+            }
+        }
+    }
+    return .{ .year = y, .month = m, .day = d, .hour = @intCast(h), .minute = minute };
+}
 pub const SshFailure = enum(u8) { none, host_key_mismatch, connection_failed };
 pub const SshProgress = enum(u8) { none, preparing, connecting, closing };
 pub const PageLocation = struct { chapter: u16 = 0, offset: u32 = 0 };
@@ -69,6 +106,21 @@ pub const State = struct {
     wifi_status: WifiStatus = .unavailable,
     wifi_ip: u32 = 0,
     wifi_apply_failed: bool = false,
+    wifi_ssid: [32]u8 = @splat(0),
+    wifi_ssid_len: u8 = 0,
+    wifi_saved: bool = false,
+    wifi_target_ssid: [32]u8 = @splat(0),
+    wifi_target_ssid_len: u8 = 0,
+    wifi_scan_state: WifiScanState = .idle,
+    wifi_scan_count: u8 = 0,
+    wifi_scan_selected: u8 = 0,
+    wifi_scan_aps: [8]WifiScanEntry = @splat(.{}),
+    rtc_valid: bool = false,
+    rtc_year: u16 = 0,
+    rtc_month: u8 = 0,
+    rtc_day: u8 = 0,
+    rtc_hour: u8 = 0,
+    rtc_minute: u8 = 0,
     can_try: bool = false,
     card: CardViewData = .{},
 
@@ -475,4 +527,12 @@ test "Wi-Fi settings is reachable and returns to settings" {
     state.screen = .settings;
     state.touchPortrait(100, 700, &view);
     try std.testing.expectEqual(Screen.wifi, state.screen);
+}
+
+test "utcToJst handles day, month, year, and leap-year rollovers" {
+    try std.testing.expectEqual(CalendarTime{ .year = 2026, .month = 12, .day = 30, .hour = 18, .minute = 5 }, utcToJst(2026, 12, 30, 9, 5));
+    try std.testing.expectEqual(CalendarTime{ .year = 2027, .month = 1, .day = 1, .hour = 2, .minute = 30 }, utcToJst(2026, 12, 31, 17, 30));
+    try std.testing.expectEqual(CalendarTime{ .year = 2024, .month = 2, .day = 29, .hour = 1, .minute = 0 }, utcToJst(2024, 2, 28, 16, 0));
+    try std.testing.expectEqual(CalendarTime{ .year = 2025, .month = 3, .day = 1, .hour = 1, .minute = 0 }, utcToJst(2025, 2, 28, 16, 0));
+    try std.testing.expectEqual(CalendarTime{ .year = 2026, .month = 5, .day = 1, .hour = 0, .minute = 59 }, utcToJst(2026, 4, 30, 15, 59));
 }
