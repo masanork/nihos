@@ -255,9 +255,98 @@ test {
     _ = @import("card/license_crypto.zig");
     _ = @import("card/license_trust.zig");
     _ = @import("card/license_session_test.zig");
+    _ = @import("security/device_key.zig");
     _ = @import("xy/scratch.zig");
     _ = @import("xy/paged_conversion.zig");
     _ = @import("xy/async_conversion.zig");
     _ = @import("xy/async_ime_session.zig");
     _ = @import("xy/ime_page_queue.zig");
+}
+
+test "device key durable lifecycle over xy storage.Client" {
+    const std = @import("std");
+    const dk = @import("security/device_key.zig");
+    const storage = @import("xy/storage.zig");
+    const FakeStore = struct {
+        exists: bool = false,
+        len: usize = 0,
+        data: [512]u8 = @splat(0),
+        fail_next: ?storage.Error = null,
+
+        fn call(ctx: ?*anyopaque, req: storage.Request, out: []u8) storage.Error![]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (self.fail_next) |err| {
+                self.fail_next = null;
+                return err;
+            }
+            switch (req.operation) {
+                .begin, .sync, .rollback, .close => return "0",
+                .open => {
+                    if (req.offset == 1) {
+                        self.exists = true;
+                        self.len = 0;
+                        return "1";
+                    }
+                    if (!self.exists) return error.StorageNotFound;
+                    return "1";
+                },
+                .resize => {
+                    self.len = req.offset;
+                    return "0";
+                },
+                .write => {
+                    const end = @as(usize, req.offset) + req.text.len;
+                    if (end > self.data.len) return error.StorageFull;
+                    @memcpy(self.data[req.offset..end], req.text);
+                    if (end > self.len) self.len = end;
+                    return "0";
+                },
+                .stat => return std.fmt.bufPrint(out, "{d}", .{self.len}) catch return error.StorageFailed,
+                .read => {
+                    const start: usize = req.offset;
+                    const count: usize = req.count;
+                    if (start + count > self.len) return error.StorageFailed;
+                    var pos: usize = 0;
+                    out[pos] = '(';
+                    pos += 1;
+                    for (0..count) |i| {
+                        if (i > 0) {
+                            out[pos] = ' ';
+                            pos += 1;
+                        }
+                        const num = std.fmt.bufPrint(out[pos..], "{d}", .{self.data[start + i]}) catch return error.StorageFailed;
+                        pos += num.len;
+                    }
+                    out[pos] = ')';
+                    pos += 1;
+                    return out[0..pos];
+                },
+                .remove => {
+                    self.exists = false;
+                    self.len = 0;
+                    @memset(&self.data, 0);
+                    return "0";
+                },
+                else => return error.StorageFailed,
+            }
+        }
+    };
+    var store = FakeStore{};
+    const client = storage.Client{ .provider = .{ .context = &store, .call = FakeStore.call } };
+    var seed: [32]u8 = undefined;
+    for (&seed, 0..) |*b, i| b.* = @intCast(i * 3 + 17);
+    var kp = try dk.KeyPair.generate(&seed, 1);
+    const saved_id = kp.key_id;
+    const saved_pub = kp.public_sec1;
+    try dk.saveToStorage(client, dk.default_store_name, &kp);
+    kp.wipe();
+    var reloaded = try dk.loadFromStorage(client, dk.default_store_name);
+    defer reloaded.wipe();
+    try std.testing.expectEqualSlices(u8, &saved_id, &reloaded.key_id);
+    const sig = try reloaded.sign("after reboot", null);
+    try dk.verify(&saved_pub, "after reboot", &sig);
+    store.fail_next = error.StorageUnavailable;
+    try std.testing.expectError(error.StorageUnavailable, dk.loadFromStorage(client, dk.default_store_name));
+    try dk.revokeFromStorage(client, dk.default_store_name);
+    try std.testing.expectError(error.StorageNotFound, dk.loadFromStorage(client, dk.default_store_name));
 }
