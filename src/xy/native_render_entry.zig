@@ -325,6 +325,25 @@ test "portrait card scene renders synthetic data and returns on touch" {
     private_view.text_length = 1;
     try std.testing.expectError(error.Range, reading.renderPortrait(instance, &private_request, pack));
     try std.testing.expectError(error.Range, reading.render(instance, &private_request, pack));
+    nav.screen = .files;
+    nav.file_list_state = .ready;
+    nav.file_count = 2;
+    @memcpy(nav.files[0].name[0..8], "note.txt");
+    nav.files[0].name_len = 8;
+    @memcpy(nav.files[1].name[0..10], "メモ.txt");
+    nav.files[1].name_len = 10;
+    @memcpy(nav.doc_name[0..8], "note.txt");
+    nav.doc_name_len = 8;
+    nav.doc_dirty = true;
+    try reading.renderPortrait(instance, &request, pack);
+    try reading.render(instance, &request, pack);
+    nav.file_input_active = true;
+    @memcpy(nav.file_input[0..8], "note.txt");
+    nav.file_input_len = 8;
+    var files_kb_req = request;
+    files_kb_req.keyboard = 1;
+    try reading.renderPortrait(instance, &files_kb_req, pack);
+    try reading.render(instance, &files_kb_req, pack);
     try std.testing.expectEqualSlices(u8, &(@as([16]u8, @splat(0xa5))), pixels[pixels.len - 16 ..]);
 }
 
