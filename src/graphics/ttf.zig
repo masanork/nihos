@@ -83,10 +83,52 @@ pub const Face = struct {
     loca: TableSpan = .{},
     glyf: TableSpan = .{},
     hmtx: TableSpan = .{},
+    fvar: TableSpan = .{},
+    avar: TableSpan = .{},
+    gvar: TableSpan = .{},
+    wght_min: i32 = 400 << 16,
+    wght_def: i32 = 400 << 16,
+    wght_max: i32 = 400 << 16,
+    wght_norm: i16 = 0,
+    has_wght: bool = false,
 
     pub fn init(reader: SliceReader) Error!Face {
+        return initAtOffset(reader, 0);
+    }
+
+    /// Number of faces contained in a TrueType Collection (.ttc/.otc) or 1 for a standalone SFNT.
+    pub inline fn collectionCount(reader: SliceReader) Error!u32 {
         var hdr_buf: [12]u8 = undefined;
         const hdr = try reader.read(0, &hdr_buf);
+        const tag = readU32BE(hdr, 0);
+        if (tag == 0x74746366) { // 'ttcf'
+            const count = readU32BE(hdr, 8);
+            if (count == 0 or count > 32) return error.InvalidFont;
+            return count;
+        }
+        if (tag == 0x00010000 or tag == 0x74727565) return 1;
+        return error.InvalidFont;
+    }
+
+    /// Initialize face `face_index` from a standalone SFNT (index 0) or a TTC/OTC collection.
+    pub inline fn initFace(reader: SliceReader, face_index: u32) Error!Face {
+        var hdr_buf: [12]u8 = undefined;
+        const hdr = try reader.read(0, &hdr_buf);
+        const tag = readU32BE(hdr, 0);
+        if (tag == 0x74746366) { // 'ttcf'
+            const count = readU32BE(hdr, 8);
+            if (count == 0 or count > 32 or face_index >= count) return error.InvalidFont;
+            var off_buf: [4]u8 = undefined;
+            const off_bytes = try reader.read(12 + face_index * 4, &off_buf);
+            return initAtOffset(reader, readU32BE(off_bytes, 0));
+        }
+        if (face_index != 0) return error.InvalidFont;
+        return initAtOffset(reader, 0);
+    }
+
+    inline fn initAtOffset(reader: SliceReader, sfnt_offset: u32) Error!Face {
+        var hdr_buf: [12]u8 = undefined;
+        const hdr = try reader.read(sfnt_offset, &hdr_buf);
         const sfnt = readU32BE(hdr, 0);
         if (sfnt != 0x00010000 and sfnt != 0x74727565) return error.InvalidFont;
         const num_tables = readU16BE(hdr, 4);
@@ -99,14 +141,17 @@ pub const Face = struct {
         var loca_span: TableSpan = .{};
         var glyf_span: TableSpan = .{};
         var hmtx_span: TableSpan = .{};
+        var fvar_span: TableSpan = .{};
+        var avar_span: TableSpan = .{};
+        var gvar_span: TableSpan = .{};
 
         var rec_buf: [16]u8 = undefined;
         var i: u16 = 0;
         while (i < num_tables) : (i += 1) {
-            const rec = try reader.read(12 + @as(u32, i) * 16, &rec_buf);
+            const rec = try reader.read(sfnt_offset + 12 + @as(u32, i) * 16, &rec_buf);
             const tag = rec[0..4];
             const span = TableSpan{ .offset = readU32BE(rec, 8), .length = readU32BE(rec, 12) };
-            if (std.mem.eql(u8, tag, "head")) head_span = span else if (std.mem.eql(u8, tag, "hhea")) hhea_span = span else if (std.mem.eql(u8, tag, "maxp")) maxp_span = span else if (std.mem.eql(u8, tag, "cmap")) cmap_span = span else if (std.mem.eql(u8, tag, "loca")) loca_span = span else if (std.mem.eql(u8, tag, "glyf")) glyf_span = span else if (std.mem.eql(u8, tag, "hmtx")) hmtx_span = span;
+            if (std.mem.eql(u8, tag, "head")) head_span = span else if (std.mem.eql(u8, tag, "hhea")) hhea_span = span else if (std.mem.eql(u8, tag, "maxp")) maxp_span = span else if (std.mem.eql(u8, tag, "cmap")) cmap_span = span else if (std.mem.eql(u8, tag, "loca")) loca_span = span else if (std.mem.eql(u8, tag, "glyf")) glyf_span = span else if (std.mem.eql(u8, tag, "hmtx")) hmtx_span = span else if (std.mem.eql(u8, tag, "fvar")) fvar_span = span else if (std.mem.eql(u8, tag, "avar")) avar_span = span else if (std.mem.eql(u8, tag, "gvar")) gvar_span = span;
         }
 
         if (head_span.length < 54 or hhea_span.length < 36 or maxp_span.length < 6 or
@@ -143,7 +188,34 @@ pub const Face = struct {
             .loca = loca_span,
             .glyf = glyf_span,
             .hmtx = hmtx_span,
+            .fvar = fvar_span,
+            .avar = avar_span,
+            .gvar = gvar_span,
         };
+
+        // Parse 1-axis 'wght' variation metadata if present.
+        if (fvar_span.length >= 16) {
+            var fh_buf: [16]u8 = undefined;
+            const fh = try reader.read(fvar_span.offset, &fh_buf);
+            const axes_off = readU16BE(fh, 4);
+            const axis_cnt = readU16BE(fh, 8);
+            const axis_sz = readU16BE(fh, 10);
+            if (axis_cnt >= 1 and axis_sz >= 20 and @as(u32, axes_off) + 20 <= fvar_span.length) {
+                var ax_buf: [20]u8 = undefined;
+                const ax = try reader.read(fvar_span.offset + axes_off, &ax_buf);
+                if (std.mem.eql(u8, ax[0..4], "wght")) {
+                    const min_v: i32 = @bitCast(readU32BE(ax, 4));
+                    const def_v: i32 = @bitCast(readU32BE(ax, 8));
+                    const max_v: i32 = @bitCast(readU32BE(ax, 12));
+                    if (min_v <= def_v and def_v <= max_v and min_v < max_v) {
+                        face.wght_min = min_v;
+                        face.wght_def = def_v;
+                        face.wght_max = max_v;
+                        face.has_wght = true;
+                    }
+                }
+            }
+        }
 
         // Parse cmap encoding records
         var cmap_hdr_buf: [4]u8 = undefined;
@@ -332,6 +404,56 @@ pub const Face = struct {
             }
         }
         return null;
+    }
+
+    /// Set active 1-axis `wght` variation weight (normalized through `fvar` and `avar`).
+    pub inline fn setWeight(self: *Face, weight: u16) Error!void {
+        if (!self.has_wght or self.gvar.length < 20) {
+            self.wght_norm = 0;
+            return;
+        }
+        const w_fixed = std.math.clamp(@as(i32, weight) << 16, self.wght_min, self.wght_max);
+        var norm: i16 = 0;
+        if (w_fixed < self.wght_def) {
+            norm = @intCast(@divTrunc(@as(i64, w_fixed - self.wght_def) * 16384, self.wght_def - self.wght_min));
+        } else if (w_fixed > self.wght_def) {
+            norm = @intCast(@divTrunc(@as(i64, w_fixed - self.wght_def) * 16384, self.wght_max - self.wght_def));
+        }
+        if (self.avar.length >= 10) {
+            var ah_buf: [10]u8 = undefined;
+            const ah = try self.reader.read(self.avar.offset, &ah_buf);
+            const axis_cnt = readU16BE(ah, 6);
+            const pair_cnt = readU16BE(ah, 8);
+            if (axis_cnt >= 1 and pair_cnt >= 2 and 10 + @as(u32, pair_cnt) * 4 <= self.avar.length) {
+                var prev_from: i16 = -16384;
+                var prev_to: i16 = -16384;
+                var p_buf: [4]u8 = undefined;
+                for (0..pair_cnt) |pi| {
+                    const p = try self.reader.read(self.avar.offset + 10 + @as(u32, @intCast(pi)) * 4, &p_buf);
+                    const from_v = readI16BE(p, 0);
+                    const to_v = readI16BE(p, 2);
+                    if (pi == 0) {
+                        if (norm <= from_v) {
+                            norm = to_v;
+                            break;
+                        }
+                    } else if (norm <= from_v) {
+                        if (from_v == prev_from) {
+                            norm = to_v;
+                        } else {
+                            const num = @as(i64, norm - prev_from) * @as(i64, to_v - prev_to);
+                            const den: i64 = from_v - prev_from;
+                            const rounded = @divTrunc(num + (if (num >= 0) @divTrunc(den, 2) else -@divTrunc(den, 2)), den);
+                            norm = @intCast(std.math.clamp(@as(i64, prev_to) + rounded, -16384, 16384));
+                        }
+                        break;
+                    }
+                    prev_from = from_v;
+                    prev_to = to_v;
+                }
+            }
+        }
+        self.wght_norm = norm;
     }
 
     pub fn glyphSpan(self: *const Face, glyph_id: u16) Error!GlyphSpan {
@@ -535,9 +657,325 @@ pub const CurvePoint = struct {
     contour_end: bool = false,
 };
 
-pub const max_raw_points = 512;
+pub const max_raw_points = 640;
 pub const max_contours = 96;
 pub const max_composite_components = 4;
+
+inline fn decodePackedPoints(bytes: []const u8, pos: *usize, out_pts: []u16) Error!struct { count: usize, all: bool } {
+    if (pos.* >= bytes.len) return error.InvalidFont;
+    var count: usize = bytes[pos.*];
+    pos.* += 1;
+    if (count == 0) return .{ .count = 0, .all = true };
+    if ((count & 0x80) != 0) {
+        if (pos.* >= bytes.len) return error.InvalidFont;
+        count = ((count & 0x7f) << 8) | bytes[pos.*];
+        pos.* += 1;
+    }
+    var decoded: usize = 0;
+    var prev: u16 = 0;
+    while (decoded < count) {
+        if (pos.* >= bytes.len) return error.InvalidFont;
+        const ctrl = bytes[pos.*];
+        pos.* += 1;
+        const is_words = (ctrl & 0x80) != 0;
+        const run_len: usize = @as(usize, ctrl & 0x7f) + 1;
+        for (0..run_len) |_| {
+            if (decoded >= count) break;
+            const delta: u16 = if (is_words) blk: {
+                if (pos.* + 2 > bytes.len) return error.InvalidFont;
+                const v = readU16BE(bytes, pos.*);
+                pos.* += 2;
+                break :blk v;
+            } else blk: {
+                if (pos.* >= bytes.len) return error.InvalidFont;
+                const v: u16 = bytes[pos.*];
+                pos.* += 1;
+                break :blk v;
+            };
+            prev +%= delta;
+            if (decoded < out_pts.len) out_pts[decoded] = prev;
+            decoded += 1;
+        }
+    }
+    return .{ .count = @min(decoded, out_pts.len), .all = false };
+}
+
+inline fn decodePackedDeltas(bytes: []const u8, pos: *usize, count: usize, out_deltas: []i32) Error!void {
+    var i: usize = 0;
+    while (i < count) {
+        if (pos.* >= bytes.len) return error.InvalidFont;
+        const ctrl = bytes[pos.*];
+        pos.* += 1;
+        const run_len: usize = @as(usize, ctrl & 0x3f) + 1;
+        if ((ctrl & 0x80) != 0) {
+            for (0..run_len) |_| {
+                if (i >= count) break;
+                if (i < out_deltas.len) out_deltas[i] = 0;
+                i += 1;
+            }
+        } else if ((ctrl & 0x40) != 0) {
+            for (0..run_len) |_| {
+                if (i >= count) break;
+                if (pos.* + 2 > bytes.len) return error.InvalidFont;
+                const v = readI16BE(bytes, pos.*);
+                pos.* += 2;
+                if (i < out_deltas.len) out_deltas[i] = v;
+                i += 1;
+            }
+        } else {
+            for (0..run_len) |_| {
+                if (i >= count) break;
+                if (pos.* >= bytes.len) return error.InvalidFont;
+                const v: i8 = @bitCast(bytes[pos.*]);
+                pos.* += 1;
+                if (i < out_deltas.len) out_deltas[i] = v;
+                i += 1;
+            }
+        }
+    }
+}
+
+inline fn iupContourAxis(orig: []const i16, deltas: []i32, touched: []const bool, start: usize, end: usize) void {
+    const count = end - start + 1;
+    var first_touched: ?usize = null;
+    var prev_touched: usize = 0;
+    var touched_count: usize = 0;
+    for (0..count) |k| {
+        const idx = start + k;
+        if (touched[idx]) {
+            if (first_touched == null) first_touched = idx;
+            prev_touched = idx;
+            touched_count += 1;
+        }
+    }
+    if (touched_count == 0) return;
+    if (touched_count == 1) {
+        const d = deltas[first_touched.?];
+        for (start..end + 1) |idx| {
+            deltas[idx] = d;
+        }
+        return;
+    }
+
+    var p1 = first_touched.?;
+    var cur = p1;
+    var visited: usize = 0;
+    while (visited < touched_count) {
+        var next = cur;
+        while (true) {
+            next = if (next == end) start else next + 1;
+            if (touched[next]) break;
+        }
+        const p2 = next;
+        const c1: i32 = orig[p1];
+        const c2: i32 = orig[p2];
+        const d1: i32 = deltas[p1];
+        const d2: i32 = deltas[p2];
+        const lo_c = @min(c1, c2);
+        const hi_c = @max(c1, c2);
+        const lo_d = if (c1 <= c2) d1 else d2;
+        const hi_d = if (c1 >= c2) d1 else d2;
+
+        var q = if (p1 == end) start else p1 + 1;
+        while (q != p2) {
+            const cq: i32 = orig[q];
+            if (c1 == c2) {
+                deltas[q] = if (d1 == d2) d1 else 0;
+            } else if (cq <= lo_c) {
+                deltas[q] = lo_d;
+            } else if (cq >= hi_c) {
+                deltas[q] = hi_d;
+            } else {
+                const num = @as(i64, cq - c1) * @as(i64, d2 - d1);
+                const den: i64 = c2 - c1;
+                const abs_den = if (den >= 0) den else -den;
+                const half = @divTrunc(abs_den, 2);
+                const same_sign = (num >= 0) == (den >= 0);
+                const step = @divTrunc(num + (if (same_sign) half else -half), den);
+                deltas[q] = d1 + @as(i32, @intCast(step));
+            }
+            q = if (q == end) start else q + 1;
+        }
+        p1 = p2;
+        cur = p2;
+        visited += 1;
+    }
+}
+
+inline fn applyGvarDeltas(
+    face: *const Face,
+    glyph_id: u16,
+    end_pts: []const u16,
+    raw_x: []i16,
+    raw_y: []i16,
+    total_pts: usize,
+    scratch: []u8,
+) Error!void {
+    if (face.gvar.length < 20 or face.wght_norm == 0) return;
+    var gh_buf: [20]u8 = undefined;
+    const gh = try face.reader.read(face.gvar.offset, &gh_buf);
+    const maj = readU16BE(gh, 0);
+    const min = readU16BE(gh, 2);
+    const axes = readU16BE(gh, 4);
+    if (maj != 1 or min != 0 or axes != 1) return;
+    const shared_tuple_count = readU16BE(gh, 6);
+    const shared_tuples_off = readU32BE(gh, 8);
+    const glyph_count = readU16BE(gh, 12);
+    const flags = readU16BE(gh, 14);
+    const array_off = readU32BE(gh, 16);
+    if (glyph_id >= glyph_count) return;
+
+    const offsets_base = face.gvar.offset + 20;
+    var off0: u32 = 0;
+    var off1: u32 = 0;
+    if ((flags & 1) == 0) {
+        var o_buf: [4]u8 = undefined;
+        const ob = try face.reader.read(offsets_base + @as(u32, glyph_id) * 2, &o_buf);
+        off0 = @as(u32, readU16BE(ob, 0)) * 2;
+        off1 = @as(u32, readU16BE(ob, 2)) * 2;
+    } else {
+        var o_buf: [8]u8 = undefined;
+        const ob = try face.reader.read(offsets_base + @as(u32, glyph_id) * 4, &o_buf);
+        off0 = readU32BE(ob, 0);
+        off1 = readU32BE(ob, 4);
+    }
+    if (off1 <= off0) return;
+    const data_len = off1 - off0;
+    if (data_len > scratch.len) return error.BufferTooSmall;
+    const gdata = try face.reader.read(face.gvar.offset + array_off + off0, scratch[0..data_len]);
+    if (gdata.len < 4) return error.InvalidFont;
+
+    const tv_count_raw = readU16BE(gdata, 0);
+    const tuple_count: usize = tv_count_raw & 0x0fff;
+    const has_shared_points = (tv_count_raw & 0x8000) != 0;
+    var ser_pos: usize = readU16BE(gdata, 2);
+    if (ser_pos > gdata.len) return error.InvalidFont;
+
+    var shared_pts: [max_raw_points + 4]u16 = undefined;
+    var shared_pt_count: usize = 0;
+    var shared_all = true;
+    if (has_shared_points) {
+        const res = try decodePackedPoints(gdata, &ser_pos, &shared_pts);
+        shared_pt_count = res.count;
+        shared_all = res.all;
+    }
+
+    var acc_x: [max_raw_points]i32 = @splat(0);
+    var acc_y: [max_raw_points]i32 = @splat(0);
+    var hdr_pos: usize = 4;
+    const v: i32 = face.wght_norm;
+
+    var priv_pts: [max_raw_points + 4]u16 = undefined;
+    var dx_list: [max_raw_points + 4]i32 = undefined;
+    var dy_list: [max_raw_points + 4]i32 = undefined;
+    var pt_dx: [max_raw_points]i32 = undefined;
+    var pt_dy: [max_raw_points]i32 = undefined;
+    var touched: [max_raw_points]bool = undefined;
+
+    for (0..tuple_count) |_| {
+        if (hdr_pos + 4 > gdata.len) return error.InvalidFont;
+        const var_data_size: usize = readU16BE(gdata, hdr_pos);
+        const tuple_index = readU16BE(gdata, hdr_pos + 2);
+        hdr_pos += 4;
+
+        var peak: i32 = 0;
+        if ((tuple_index & 0x8000) != 0) {
+            if (hdr_pos + 2 > gdata.len) return error.InvalidFont;
+            peak = readI16BE(gdata, hdr_pos);
+            hdr_pos += 2;
+        } else {
+            const st_idx = tuple_index & 0x0fff;
+            if (st_idx >= shared_tuple_count) return error.InvalidFont;
+            var st_buf: [2]u8 = undefined;
+            const stb = try face.reader.read(face.gvar.offset + shared_tuples_off + @as(u32, st_idx) * 2, &st_buf);
+            peak = readI16BE(stb, 0);
+        }
+
+        const has_inter = (tuple_index & 0x4000) != 0;
+        var start_c: i32 = 0;
+        var end_c: i32 = 0;
+        if (has_inter) {
+            if (hdr_pos + 4 > gdata.len) return error.InvalidFont;
+            start_c = readI16BE(gdata, hdr_pos);
+            end_c = readI16BE(gdata, hdr_pos + 2);
+            hdr_pos += 4;
+        }
+
+        const tuple_end = ser_pos + var_data_size;
+        if (tuple_end > gdata.len) return error.InvalidFont;
+
+        var scalar: i32 = 0;
+        if (peak != 0 and v != 0) {
+            if (v == peak) {
+                scalar = 16384;
+            } else if (has_inter) {
+                if (v > start_c and v < end_c) {
+                    if (v < peak) {
+                        scalar = @intCast(@divTrunc(@as(i64, v - start_c) * 16384, peak - start_c));
+                    } else {
+                        scalar = @intCast(@divTrunc(@as(i64, end_c - v) * 16384, end_c - peak));
+                    }
+                }
+            } else {
+                if ((peak > 0 and v > 0 and v < peak) or (peak < 0 and v < 0 and v > peak)) {
+                    scalar = @intCast(@divTrunc(@as(i64, v) * 16384, peak));
+                }
+            }
+        }
+
+        if (scalar != 0) {
+            var cur_pos = ser_pos;
+            var active_pts: []const u16 = shared_pts[0..shared_pt_count];
+            var all_pts = shared_all;
+            if ((tuple_index & 0x2000) != 0) {
+                const res = try decodePackedPoints(gdata, &cur_pos, &priv_pts);
+                active_pts = priv_pts[0..res.count];
+                all_pts = res.all;
+            }
+            const d_count = if (all_pts) total_pts + 4 else active_pts.len;
+            try decodePackedDeltas(gdata, &cur_pos, d_count, dx_list[0..@min(d_count, dx_list.len)]);
+            try decodePackedDeltas(gdata, &cur_pos, d_count, dy_list[0..@min(d_count, dy_list.len)]);
+
+            @memset(pt_dx[0..total_pts], 0);
+            @memset(pt_dy[0..total_pts], 0);
+            if (all_pts) {
+                for (0..total_pts) |i| {
+                    pt_dx[i] = dx_list[i];
+                    pt_dy[i] = dy_list[i];
+                }
+            } else {
+                @memset(touched[0..total_pts], false);
+                for (active_pts, 0..) |pt_idx, di| {
+                    if (pt_idx < total_pts and di < dx_list.len) {
+                        pt_dx[pt_idx] = dx_list[di];
+                        pt_dy[pt_idx] = dy_list[di];
+                        touched[pt_idx] = true;
+                    }
+                }
+                var c_start: usize = 0;
+                for (end_pts) |c_end_u16| {
+                    const c_end: usize = c_end_u16;
+                    if (c_end >= total_pts) break;
+                    iupContourAxis(raw_x[0..total_pts], pt_dx[0..total_pts], touched[0..total_pts], c_start, c_end);
+                    iupContourAxis(raw_y[0..total_pts], pt_dy[0..total_pts], touched[0..total_pts], c_start, c_end);
+                    c_start = c_end + 1;
+                }
+            }
+            for (0..total_pts) |i| {
+                acc_x[i] += pt_dx[i] * scalar;
+                acc_y[i] += pt_dy[i] * scalar;
+            }
+        }
+        ser_pos = tuple_end;
+    }
+
+    for (0..total_pts) |i| {
+        const rx = @divTrunc(acc_x[i] + (if (acc_x[i] >= 0) @as(i32, 8192) else -8192), 16384);
+        const ry = @divTrunc(acc_y[i] + (if (acc_y[i] >= 0) @as(i32, 8192) else -8192), 16384);
+        raw_x[i] +%= @intCast(std.math.clamp(rx, -32768, 32767));
+        raw_y[i] +%= @intCast(std.math.clamp(ry, -32768, 32767));
+    }
+}
 
 /// Decode a single simple `glyf` slice and append normalized points (with implicit
 /// on-curve midpoints inserted between consecutive off-curve points) into `out_points`.
@@ -545,6 +983,19 @@ fn decodeSimpleGlyfSlice(
     glyf_bytes: []const u8,
     offset_dx: i16,
     offset_dy: i16,
+    out_points: []CurvePoint,
+    out_count: *usize,
+) Error!void {
+    return decodeSimpleGlyfInner(null, 0, glyf_bytes, offset_dx, offset_dy, &.{}, out_points, out_count);
+}
+
+inline fn decodeSimpleGlyfInner(
+    face: ?*const Face,
+    glyph_id: u16,
+    glyf_bytes: []const u8,
+    offset_dx: i16,
+    offset_dy: i16,
+    gvar_scratch: []u8,
     out_points: []CurvePoint,
     out_count: *usize,
 ) Error!void {
@@ -625,6 +1076,12 @@ fn decodeSimpleGlyfSlice(
         raw_y[idx] = cur_y;
     }
 
+    if (face) |f| {
+        if (f.gvar.length >= 20 and f.wght_norm != 0) {
+            try applyGvarDeltas(f, glyph_id, end_pts[0..num_contours], raw_x[0..total_pts], raw_y[0..total_pts], total_pts, gvar_scratch);
+        }
+    }
+
     // Normalize each contour: ensure starts on-curve and insert implicit midpoints
     var c_start: usize = 0;
     for (0..num_contours) |c| {
@@ -692,7 +1149,7 @@ pub fn decodeGlyphContours(
 
     var count: usize = 0;
     if (num_contours >= 0) {
-        try decodeSimpleGlyfSlice(main_bytes, 0, 0, out_points, &count);
+        try decodeSimpleGlyfInner(face, glyph_id, main_bytes, 0, 0, glyf_scratch, out_points, &count);
     } else {
         // Iterative depth-1 composite glyph decoding (max 4 components, no recursion)
         const Comp = struct { gid: u16, dx: i16, dy: i16 };
@@ -1487,4 +1944,166 @@ test "36px em-square scaling retains full coverage without fixed-point overflow"
     }
     try std.testing.expectEqual(@as(usize, 36 * 36), full);
     try std.testing.expectEqual(@as(i32, -36 * 64), metrics.y_advance_26_6);
+}
+
+test "TTC/OTC collectionCount and initFace load multiple faces with Plane-16 PUP and IVS" {
+    var col_buf: [1200]u8 = @splat(0);
+    // Build a 2-face 'ttcf' collection with file-absolute table offsets.
+    std.mem.writeInt(u32, col_buf[0..4], 0x74746366, .big); // 'ttcf'
+    std.mem.writeInt(u32, col_buf[4..8], 0x00010000, .big);
+    std.mem.writeInt(u32, col_buf[8..12], 2, .big);
+    const f0_off: u32 = 20;
+    const f1_off: u32 = 540;
+    std.mem.writeInt(u32, col_buf[12..16], f0_off, .big);
+    std.mem.writeInt(u32, col_buf[16..20], f1_off, .big);
+
+    var tmp0: [512]u8 = undefined;
+    var tmp1: [512]u8 = undefined;
+    const b0 = buildTestFont(&tmp0, 0x101000, 0xE0100, false); // MJ PUP
+    const b1 = buildTestFont(&tmp1, 0x845B, 0xE0102, true); // GJ/Ext with IVS
+
+    // Relocate table offsets in each embedded SFNT to be collection-absolute.
+    const copyReloc = struct {
+        fn f(dst: []u8, dst_off: u32, src: []const u8) void {
+            @memcpy(dst[dst_off .. dst_off + src.len], src);
+            const ntab = readU16BE(src, 4);
+            for (0..ntab) |i| {
+                const p = dst_off + 12 + @as(u32, @intCast(i)) * 16 + 8;
+                const rel = readU32BE(dst, p);
+                std.mem.writeInt(u32, dst[p..][0..4], rel + dst_off, .big);
+            }
+        }
+    }.f;
+    copyReloc(&col_buf, f0_off, b0);
+    copyReloc(&col_buf, f1_off, b1);
+
+    const col_slice: []const u8 = col_buf[0 .. f1_off + b1.len];
+    const reader = SliceReader.fromSlice(&col_slice);
+    try std.testing.expectEqual(@as(u32, 2), try Face.collectionCount(reader));
+    const face0 = try Face.initFace(reader, 0);
+    const face1 = try Face.initFace(reader, 1);
+    try std.testing.expectError(error.InvalidFont, Face.initFace(reader, 2));
+
+    const family = Family{ .faces = &[_]Face{ face0, face1 } };
+    const pup = (try family.resolve(0x101000, 0)).?;
+    try std.testing.expectEqual(@as(u8, 0), pup.layer_index);
+    try std.testing.expectEqual(@as(u16, 1), pup.glyph_id);
+    const ivs = (try family.resolve(0x845B, 0xE0102)).?;
+    try std.testing.expectEqual(@as(u8, 1), ivs.layer_index);
+    try std.testing.expectEqual(@as(u16, 2), ivs.glyph_id);
+}
+
+test "variable 1-axis wght fvar/avar/gvar with sparse points and IUP interpolation" {
+    var buf: [768]u8 = @splat(0);
+    var base_tmp: [512]u8 = undefined;
+    const base = buildTestFont(&base_tmp, 0x53E3, 0xE0100, false); // '口'
+    @memcpy(buf[0..base.len], base);
+
+    // Append fvar, avar, gvar and rebuild table directory for 10 tables.
+    const num_tables: u16 = 10;
+    std.mem.writeInt(u16, buf[4..6], num_tables, .big);
+    const dir_shift: u32 = 3 * 16; // room for 3 extra table records
+    const base_dir_end: u32 = 12 + 7 * 16;
+    std.mem.copyBackwards(u8, buf[base_dir_end + dir_shift .. base.len + dir_shift], buf[base_dir_end..base.len]);
+    for (0..7) |i| {
+        const p = 12 + i * 16 + 8;
+        const old_off = readU32BE(&buf, p);
+        std.mem.writeInt(u32, buf[p..][0..4], old_off + dir_shift, .big);
+    }
+
+    var cursor: u32 = @intCast(base.len + dir_shift);
+    const fvar_off = cursor;
+    // fvar header (16B) + 1 axis (20B) = 36B: wght [300, 400, 700]
+    std.mem.writeInt(u16, buf[fvar_off + 0 ..][0..2], 1, .big);
+    std.mem.writeInt(u16, buf[fvar_off + 4 ..][0..2], 16, .big); // axesArrayOffset
+    std.mem.writeInt(u16, buf[fvar_off + 6 ..][0..2], 2, .big);
+    std.mem.writeInt(u16, buf[fvar_off + 8 ..][0..2], 1, .big); // axisCount
+    std.mem.writeInt(u16, buf[fvar_off + 10 ..][0..2], 20, .big); // axisSize
+    @memcpy(buf[fvar_off + 16 ..][0..4], "wght");
+    std.mem.writeInt(i32, buf[fvar_off + 20 ..][0..4], 300 << 16, .big);
+    std.mem.writeInt(i32, buf[fvar_off + 24 ..][0..4], 400 << 16, .big);
+    std.mem.writeInt(i32, buf[fvar_off + 28 ..][0..4], 700 << 16, .big);
+    cursor += 36;
+
+    const avar_off = cursor;
+    // avar: 3 pairs mapping (-1,-1), (0,0), (0.3333, 0.25), (1,1) -> 10 + 16 = 26B
+    std.mem.writeInt(u16, buf[avar_off + 0 ..][0..2], 1, .big);
+    std.mem.writeInt(u16, buf[avar_off + 6 ..][0..2], 1, .big); // axisCount
+    std.mem.writeInt(u16, buf[avar_off + 8 ..][0..2], 4, .big); // positionMapCount
+    const pairs = [_][2]i16{ .{ -16384, -16384 }, .{ 0, 0 }, .{ 5461, 4096 }, .{ 16384, 16384 } };
+    for (pairs, 0..) |pr, idx| {
+        std.mem.writeInt(i16, buf[avar_off + 10 + idx * 4 ..][0..2], pr[0], .big);
+        std.mem.writeInt(i16, buf[avar_off + 12 + idx * 4 ..][0..2], pr[1], .big);
+    }
+    cursor += 26;
+
+    const gvar_off = cursor;
+    // gvar header (20B) + 4 u32 offsets (16B) + 1 sharedTuple (2B) + glyph1 var data
+    const offsets_off = gvar_off + 20;
+    const shared_off_rel: u32 = 20 + 16;
+    const array_off_rel: u32 = shared_off_rel + 2;
+    std.mem.writeInt(u16, buf[gvar_off + 0 ..][0..2], 1, .big); // major
+    std.mem.writeInt(u16, buf[gvar_off + 2 ..][0..2], 0, .big); // minor
+    std.mem.writeInt(u16, buf[gvar_off + 4 ..][0..2], 1, .big); // axisCount
+    std.mem.writeInt(u16, buf[gvar_off + 6 ..][0..2], 1, .big); // sharedTupleCount
+    std.mem.writeInt(u32, buf[gvar_off + 8 ..][0..4], shared_off_rel, .big);
+    std.mem.writeInt(u16, buf[gvar_off + 12 ..][0..2], 3, .big); // glyphCount
+    std.mem.writeInt(u16, buf[gvar_off + 14 ..][0..2], 1, .big); // flags = 32-bit offsets
+    std.mem.writeInt(u32, buf[gvar_off + 16 ..][0..4], array_off_rel, .big);
+    std.mem.writeInt(i16, buf[gvar_off + shared_off_rel ..][0..2], 16384, .big); // peak = +1.0 (700)
+
+    // Glyph 1 sparse tuple: touch point 0 (x=100,y=100 -> dx=+40,dy=0) and point 3 (x=800,y=100 -> dx=-40,dy=0).
+    // Points 1 (x=100) and 2 (x=500) are interpolated via IUP!
+    // Packed points: count=2, run ctrl=1 (2 bytes): [0, 3]
+    // Packed X deltas: ctrl=1 (2 i8): [+40, -40]
+    // Packed Y deltas: ctrl=0x81 (2 zeros)
+    const ser_data = [_]u8{ 2, 1, 0, 3, 1, 40, @bitCast(@as(i8, -40)), 0x81 };
+    const gv1_off = gvar_off + array_off_rel;
+    std.mem.writeInt(u16, buf[gv1_off + 0 ..][0..2], 1 | 0x8000, .big); // 1 tuple, shared points
+    std.mem.writeInt(u16, buf[gv1_off + 2 ..][0..2], 8, .big); // dataOffset
+    std.mem.writeInt(u16, buf[gv1_off + 4 ..][0..2], 0, .big); // variationDataSize (0 after shared points)
+    std.mem.writeInt(u16, buf[gv1_off + 6 ..][0..2], 0, .big); // shared tuple 0
+    @memcpy(buf[gv1_off + 8 ..][0..ser_data.len], &ser_data);
+    const gv1_len: u32 = 8 + ser_data.len;
+    std.mem.writeInt(u32, buf[offsets_off + 0 ..][0..4], 0, .big);
+    std.mem.writeInt(u32, buf[offsets_off + 4 ..][0..4], 0, .big);
+    std.mem.writeInt(u32, buf[offsets_off + 8 ..][0..4], gv1_len, .big);
+    std.mem.writeInt(u32, buf[offsets_off + 12 ..][0..4], gv1_len, .big);
+    cursor = gv1_off + gv1_len;
+
+    const writeEntry = struct {
+        fn f(b: []u8, idx: usize, tag: *const [4]u8, off: u32, len: u32) void {
+            const p = 12 + idx * 16;
+            @memcpy(b[p .. p + 4], tag);
+            std.mem.writeInt(u32, b[p + 8 ..][0..4], off, .big);
+            std.mem.writeInt(u32, b[p + 12 ..][0..4], len, .big);
+        }
+    }.f;
+    writeEntry(&buf, 7, "avar", avar_off, 26);
+    writeEntry(&buf, 8, "fvar", fvar_off, 36);
+    writeEntry(&buf, 9, "gvar", gvar_off, cursor - gvar_off);
+
+    const font_slice: []const u8 = buf[0..cursor];
+    var face = try Face.init(SliceReader.fromSlice(&font_slice));
+    try std.testing.expect(face.has_wght);
+
+    var scratch: [256]u8 = undefined;
+    var pts: [64]CurvePoint = undefined;
+    try face.setWeight(400);
+    const p400 = try decodeGlyphContours(&face, 1, .none, &scratch, &pts);
+    try std.testing.expectEqual(@as(i16, 100), p400[0].x);
+    try std.testing.expectEqual(@as(i16, 500), p400[2].x);
+
+    try face.setWeight(700);
+    const p700 = try decodeGlyphContours(&face, 1, .none, &scratch, &pts);
+    try std.testing.expectEqual(@as(i16, 140), p700[0].x); // +40
+    try std.testing.expectEqual(@as(i16, 140), p700[1].x); // IUP same x=100 -> +40
+    try std.testing.expectEqual(@as(i16, 760), p700[3].x); // -40
+    // IUP for point 2 (x=500 between 100 and 800): 40 + round(400/700 * -80) = 40 - 46 = -6 -> 494
+    try std.testing.expectEqual(@as(i16, 494), p700[2].x);
+
+    // Weight 500 maps through avar: (500-400)/(700-400) = 5461 -> avar -> 4096 (0.25) -> dx=+10 at pt 0
+    try face.setWeight(500);
+    const p500 = try decodeGlyphContours(&face, 1, .none, &scratch, &pts);
+    try std.testing.expectEqual(@as(i16, 110), p500[0].x);
 }
