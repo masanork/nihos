@@ -200,12 +200,69 @@ fn sshStatus(instance: *Session, target: anytype, nav: anytype, x: i32) !void {
     }
 }
 
+fn homeStatus(instance: *Session, target: anytype, nav: anytype, x: i32, y: i32, stacked: bool) !void {
+    var wifi_buf: [64]u8 = undefined;
+    const wifi_line = switch (nav.wifi_status) {
+        .connected => if (nav.wifi_ssid_len > 0)
+            try std.fmt.bufPrint(&wifi_buf, "Wi-Fi: {s}", .{nav.wifi_ssid[0..nav.wifi_ssid_len]})
+        else
+            "Wi-Fi: Connected",
+        .connecting => "Wi-Fi: Connecting...",
+        .failed => "Wi-Fi: Error",
+        .disconnected => "Wi-Fi: Off",
+        .unavailable => "Wi-Fi: N/A",
+    };
+    var clock_buf: [20]u8 = undefined;
+    const clock_line: []const u8 = if (nav.rtc_valid) blk: {
+        const jst = @import("navigation.zig").utcToJst(nav.rtc_year, nav.rtc_month, nav.rtc_day, nav.rtc_hour, nav.rtc_minute);
+        clock_buf = .{
+            '0' + @as(u8, @intCast((jst.year / 1000) % 10)),
+            '0' + @as(u8, @intCast((jst.year / 100) % 10)),
+            '0' + @as(u8, @intCast((jst.year / 10) % 10)),
+            '0' + @as(u8, @intCast(jst.year % 10)),
+            '-',
+            '0' + @as(u8, @intCast((jst.month / 10) % 10)),
+            '0' + @as(u8, @intCast(jst.month % 10)),
+            '-',
+            '0' + @as(u8, @intCast((jst.day / 10) % 10)),
+            '0' + @as(u8, @intCast(jst.day % 10)),
+            ' ',
+            '0' + @as(u8, @intCast((jst.hour / 10) % 10)),
+            '0' + @as(u8, @intCast(jst.hour % 10)),
+            ':',
+            '0' + @as(u8, @intCast((jst.minute / 10) % 10)),
+            '0' + @as(u8, @intCast(jst.minute % 10)),
+            ' ',
+            'J',
+            'S',
+            'T',
+        };
+        break :blk &clock_buf;
+    } else "";
+    if (stacked) {
+        try label(instance, target, x, y, wifi_line, 20, 0x528a);
+        if (clock_line.len > 0) try label(instance, target, x, y + 28, clock_line, 20, 0x528a);
+    } else {
+        var combined: [104]u8 = undefined;
+        const text = if (clock_line.len > 0)
+            try std.fmt.bufPrint(&combined, "{s}   |   {s}", .{ wifi_line, clock_line })
+        else
+            wifi_line;
+        try label(instance, target, x, y, text, 18, 0x528a);
+    }
+}
+
 fn wifiScreen(instance: *Session, target: anytype, nav: anytype, view: ?*const protocol.PrivateInputView, x: i32) !void {
     try label(instance, target, x, 36, "Wi-Fi", 32, 0x2147);
     if (view) |form| {
         if (form.field > 1 or form.text_length > 32 or form.secret_length > 63 or form.invalid > 1) return error.Range;
         if ((form.field == 1 and form.text_length != 0) or (form.field == 0 and form.secret_length != 0)) return error.Range;
-        try label(instance, target, x, 105, if (form.field == 0) "1/2 SSID (ASCII)" else "2/2 Password (empty for open network)", 24, 0x2147);
+        if (form.field == 1 and nav.wifi_target_ssid_len > 0) {
+            var ssid_buf: [48]u8 = undefined;
+            const ssid_line = try std.fmt.bufPrint(&ssid_buf, "SSID: {s}", .{nav.wifi_target_ssid[0..nav.wifi_target_ssid_len]});
+            try label(instance, target, x, 80, ssid_line, 22, 0x528a);
+        }
+        try label(instance, target, x, 112, if (form.field == 0) "1/2 SSID (ASCII)" else "2/2 Password (empty for open network)", 24, 0x2147);
         const mask: [63]u8 = @splat('*');
         const text = if (form.field == 1) mask[0..form.secret_length] else form.text[0..form.text_length];
         const split = @min(text.len, 32);
@@ -214,26 +271,74 @@ fn wifiScreen(instance: *Session, target: anytype, nav: anytype, view: ?*const p
         try label(instance, target, x, 265, "Enter: next / connect  Arrows: field  Esc: cancel", 20, 0x528a);
         if (form.invalid != 0) try label(instance, target, x, 305, "Invalid input; check SSID or password", 20, 0xb104);
     } else {
+        var status_buf: [64]u8 = undefined;
         const status = switch (nav.wifi_status) {
             .unavailable => "Wi-Fi unavailable",
-            .disconnected => "Not connected",
-            .connecting => "Connecting...",
-            .connected => "Connected",
+            .disconnected => if (nav.wifi_saved and nav.wifi_ssid_len > 0)
+                try std.fmt.bufPrint(&status_buf, "Not connected (saved: {s})", .{nav.wifi_ssid[0..nav.wifi_ssid_len]})
+            else
+                "Not connected",
+            .connecting => if (nav.wifi_ssid_len > 0)
+                try std.fmt.bufPrint(&status_buf, "Connecting: {s}...", .{nav.wifi_ssid[0..nav.wifi_ssid_len]})
+            else
+                "Connecting...",
+            .connected => if (nav.wifi_ssid_len > 0)
+                try std.fmt.bufPrint(&status_buf, "Connected: {s}", .{nav.wifi_ssid[0..nav.wifi_ssid_len]})
+            else
+                "Connected",
             .failed => "Connection failed; check settings",
         };
-        try label(instance, target, x, 105, status, 28, 0x2147);
+        try label(instance, target, x, 92, status, 26, 0x2147);
         if (nav.wifi_ip != 0) {
-            var buf: [32]u8 = undefined;
+            var buf: [64]u8 = undefined;
             const ip = nav.wifi_ip;
-            const line = try std.fmt.bufPrint(&buf, "IPv4: {d}.{d}.{d}.{d}", .{ ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255 });
-            try label(instance, target, x, 160, line, 24, 0x2147);
+            const line = try std.fmt.bufPrint(&buf, "IPv4: {d}.{d}.{d}.{d}{s}", .{
+                ip >> 24,
+                (ip >> 16) & 255,
+                (ip >> 8) & 255,
+                ip & 255,
+                if (nav.wifi_saved) "   (auto-connect saved)" else "",
+            });
+            try label(instance, target, x, 136, line, 22, 0x2147);
+        } else if (nav.wifi_saved) {
+            try label(instance, target, x, 136, "Saved in C6 Flash (auto-connect on reboot)", 20, 0x528a);
         }
+        const portrait = target.width == 720;
+        const width: i32 = @intCast(target.width);
+        const quarter = @divTrunc(width, 4);
         if (nav.wifi_status != .unavailable) {
-            try label(instance, target, x, 240, "C: connect", 24, 0x2147);
-            try label(instance, target, if (target.width == 720) 380 else 680, 240, "D: disconnect", 24, 0x2147);
+            const actions = [_][]const u8{ "S: scan", "C: connect", "D: disconn", "F: forget" };
+            for (actions, 0..) |act, i| {
+                const bx = @as(i32, @intCast(i)) * quarter + 8;
+                _ = target.fillRect(bx, 215, @intCast(quarter - 16), 56, 0xffff);
+                try label(instance, target, bx + 12, 231, act, if (portrait) 18 else 22, 0x2147);
+            }
         }
-        try label(instance, target, x, 325, "Esc: back", 20, 0x528a);
-        try label(instance, target, x, 295, "Credentials are not saved; enter again after reboot.", 20, 0x528a);
+        const list_header_y: i32 = 296;
+        const row_top: i32 = if (portrait) 350 else 340;
+        const row_height: i32 = if (portrait) 56 else 38;
+        if (nav.wifi_scan_state == .scanning) {
+            try label(instance, target, x, list_header_y, "Scanning nearby APs...", 22, 0x528a);
+        } else if (nav.wifi_scan_state == .failed) {
+            try label(instance, target, x, list_header_y, "Scan failed; press S to retry", 22, 0xb104);
+        } else if (nav.wifi_scan_count > 0) {
+            try label(instance, target, x, list_header_y, "Nearby APs (tap or 1-8 / Enter):", 20, 0x528a);
+        } else {
+            try label(instance, target, x, list_header_y, "Press S to scan nearby APs, or C to enter SSID.  Esc: back", 20, 0x528a);
+        }
+        for (nav.wifi_scan_aps[0..nav.wifi_scan_count], 0..) |ap, i| {
+            const ry = row_top + @as(i32, @intCast(i)) * row_height;
+            const selected = nav.wifi_scan_selected == i;
+            _ = target.fillRect(x - 8, ry, @intCast(width - x * 2 + 16), @intCast(row_height - 4), if (selected) 0x2147 else 0xffff);
+            var row_buf: [80]u8 = undefined;
+            const row = try std.fmt.bufPrint(&row_buf, "{d}. {s}   [{s} / {d} dBm]", .{
+                i + 1,
+                ap.slice(),
+                if (ap.open) "OPEN" else "WPA",
+                ap.rssi,
+            });
+            try label(instance, target, x + 8, ry + (if (portrait) @as(i32, 16) else @as(i32, 7)), row, if (portrait) 20 else 20, if (selected) 0xffff else 0x2147);
+        }
     }
 }
 
@@ -373,6 +478,7 @@ pub fn renderPortraitHome(instance: *Session, request: *const protocol.Request) 
     try label(instance, target, 36, 36, "xy", 48, 0x2147);
     try label(instance, target, 155, 54, "読む。書く。試す。", 28, 0x2147);
     try label(instance, target, 36, 112, "本を選んで、考えを広げる。", 24, 0x528a);
+    try homeStatus(instance, target, nav, 36, 142, false);
     const titles = [_][]const u8{ "n  文書を書く・再開", "1  xyを使ってみる", "2  草枕", "3  SICP", "4  小さなOSを育てる", "s  表示設定" };
     for (titles, 0..) |title, i| {
         const y: u32 = N.portrait_home_top + @as(u32, @intCast(i)) * N.portrait_home_pitch;
@@ -396,6 +502,7 @@ pub fn render(instance: *Session, request: *const protocol.Request, pack: catalo
     switch (nav.screen) {
         .wifi => {
             try wifiScreen(instance, target, nav, request.private_input, 48);
+            try footer(instance, target, false, false);
             if (request.private_input != null) try instance.renderKeyboard(request, target);
         },
         .ssh => {
@@ -410,6 +517,7 @@ pub fn render(instance: *Session, request: *const protocol.Request, pack: catalo
         .home => {
             try label(instance, target, 48, 36, "xy", 48, 0x2147);
             try label(instance, target, 180, 54, "読む。書く。試す。", 32, 0x2147);
+            try homeStatus(instance, target, nav, 760, 44, true);
             try label(instance, target, 48, 114, "本を選んで、考えを広げる。", 24, 0x528a);
             const titles = [_][]const u8{ "n  文書を書く・再開", "1  xyを使ってみる", "2  草枕", "3  SICP", "4  小さなOSを育てる", "s  表示設定" };
             for (titles, 0..) |title, i| {

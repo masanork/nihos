@@ -731,3 +731,313 @@ test "version RPC exposes optional C6 diagnostics while factory stays compatible
     try std.testing.expectEqual(@as(u32, 134217), client.c6_diagnostics.?.free_heap_bytes);
     try std.testing.expectEqual(station.Phase.done, client.phase);
 }
+
+fn stepRpc(client: *station.Client, now: u64, body_out: *[256]u8) !struct { id: u32, uid: u32, body: []const u8 } {
+    const frame_bytes = try client.tx(now);
+    try std.testing.expect(frame_bytes.len > 24);
+    const payload = frame_bytes[12..];
+    try std.testing.expectEqualStrings("RPCRsp", payload[3..9]);
+    const proto_len = std.mem.readInt(u16, payload[10..12], .little);
+    var reader = wire.Reader{ .bytes = payload[12..][0..proto_len] };
+    var id: u32 = 0;
+    var uid: u32 = 0;
+    var body: []const u8 = &.{};
+    while (try reader.next()) |f| {
+        if (f.number == 1 and f.kind == 0) try std.testing.expectEqual(@as(u64, 1), f.value);
+        if (f.number == 2 and f.kind == 0) id = @intCast(f.value);
+        if (f.number == 3 and f.kind == 0) uid = @intCast(f.value);
+        if (f.number == id and f.kind == 2) body = f.bytes.?;
+    }
+    try std.testing.expect(body.len <= body_out.len);
+    @memcpy(body_out[0..body.len], body);
+    client.sent(now);
+    return .{ .id = id, .uid = uid, .body = body_out[0..body.len] };
+}
+
+test "persist_network uses flash storage and records public SSID" {
+    var client: station.Client = .{};
+    var b: [256]u8 = undefined;
+    client.begin(.{ .persist_network = .{ .ssid = "HomeWiFi", .password = "password123" } }, 0);
+    client.phase = .storage;
+    const req = try stepRpc(&client, 1, &b);
+    try std.testing.expectEqual(@as(u32, 313), req.id);
+    try std.testing.expectEqual(@as(u32, 0), try wire.integer(req.body, 1));
+    var r: [64]u8 = undefined;
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 569, req.uid, &.{ 8, 0 }) }, 2);
+    try std.testing.expectEqual(station.Phase.mode, client.phase);
+
+    client.phase = .mac;
+    const mac_req = try stepRpc(&client, 3, &b);
+    try std.testing.expectEqual(@as(u32, 257), mac_req.id);
+    var mac_body: [32]u8 = undefined;
+    var mw = wire.Writer{ .out = &mac_body };
+    try mw.uint(2, 0);
+    try mw.data(1, &.{ 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 });
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 513, mac_req.uid, mw.slice()) }, 4);
+    try std.testing.expectEqual(station.Phase.config, client.phase);
+
+    const cfg_req = try stepRpc(&client, 5, &b);
+    try std.testing.expectEqual(@as(u32, 284), cfg_req.id);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 540, cfg_req.uid, &.{ 8, 0 }) }, 6);
+    try std.testing.expectEqual(station.Phase.connect, client.phase);
+    try std.testing.expect(client.has_saved_network);
+    try std.testing.expectEqualStrings("HomeWiFi", client.saved_ssid[0..client.saved_ssid_len]);
+}
+
+test "auto_saved connects when NUL-padded SSID exists and stays idle when absent" {
+    var client: station.Client = .{};
+    var b: [256]u8 = undefined;
+    client.begin(.auto_saved, 0);
+    client.phase = .get_config;
+    const req = try stepRpc(&client, 1, &b);
+    try std.testing.expectEqual(@as(u32, 285), req.id);
+    try std.testing.expectEqual(@as(u32, 0), try wire.integer(req.body, 1));
+    var sta_buf: [64]u8 = undefined;
+    var sta = wire.Writer{ .out = &sta_buf };
+    try sta.data(1, "CafeAP\x00\x00\x00");
+    var cfg_buf: [96]u8 = undefined;
+    var cfg = wire.Writer{ .out = &cfg_buf };
+    try cfg.data(2, sta.slice());
+    var body_buf: [128]u8 = undefined;
+    var body = wire.Writer{ .out = &body_buf };
+    try body.uint(1, 0);
+    try body.uint(2, 0);
+    try body.data(3, cfg.slice());
+    var r: [160]u8 = undefined;
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 541, req.uid, body.slice()) }, 2);
+    try std.testing.expectEqual(station.Phase.connect, client.phase);
+    try std.testing.expect(client.has_saved_network);
+    try std.testing.expectEqualStrings("CafeAP", client.saved_ssid[0..client.saved_ssid_len]);
+
+    // Empty SSID finishes cleanly in .done without failing.
+    client.begin(.auto_saved, 10);
+    client.phase = .get_config;
+    client.wifi_started = true;
+    const req2 = try stepRpc(&client, 11, &b);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 541, req2.uid, &.{ 8, 0, 16, 0 }) }, 12);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expect(!client.has_saved_network);
+    try std.testing.expect(client.wifi_started);
+
+    // Non-zero status also finishes cleanly in .done.
+    client.phase = .get_config;
+    const req3 = try stepRpc(&client, 13, &b);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 541, req3.uid, &.{ 8, 1 }) }, 14);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expect(!client.has_saved_network);
+}
+
+test "forget uses flash storage and sends WifiRestore" {
+    var client: station.Client = .{};
+    var b: [256]u8 = undefined;
+    client.begin(.forget, 0);
+    client.has_saved_network = true;
+    @memcpy(client.saved_ssid[0..4], "Test");
+    client.saved_ssid_len = 4;
+    client.phase = .storage;
+    const req = try stepRpc(&client, 1, &b);
+    try std.testing.expectEqual(@as(u32, 313), req.id);
+    try std.testing.expectEqual(@as(u32, 0), try wire.integer(req.body, 1));
+    var r: [64]u8 = undefined;
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 569, req.uid, &.{ 8, 0 }) }, 2);
+    try std.testing.expectEqual(station.Phase.restore, client.phase);
+
+    const rest_req = try stepRpc(&client, 3, &b);
+    try std.testing.expectEqual(@as(u32, 291), rest_req.id);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 547, rest_req.uid, &.{ 8, 0 }) }, 4);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expect(!client.has_saved_network);
+    try std.testing.expectEqual(@as(u8, 0), client.saved_ssid_len);
+}
+
+test "AP scan deduplicates, handles negative RSSI, sorts descending, caps at 8, and keeps DHCP lease" {
+    var client: station.Client = .{};
+    var b: [256]u8 = undefined;
+    try boot(&client, .saved);
+    try connect(&client);
+    client.keep_serving = true;
+    client.wifi_started = true;
+    _ = try client.tx(6);
+    client.sent(6);
+    var packet: [342]u8 = undefined;
+    try client.receive(.{ .interface = 1, .payload = try serverPacket(client.dhcp_client.?, 2, &packet) }, 7);
+    _ = try client.tx(8);
+    client.sent(8);
+    try client.receive(.{ .interface = 1, .payload = try serverPacket(client.dhcp_client.?, 5, &packet) }, 9);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expect(client.dhcp_client.?.lease != null);
+
+    try std.testing.expect(client.requestScan(10));
+    try std.testing.expectEqual(station.Phase.scan_start, client.phase);
+    try std.testing.expectEqual(station.ScanPhase.starting, client.scan_phase);
+
+    const start_req = try stepRpc(&client, 11, &b);
+    try std.testing.expectEqual(@as(u32, 286), start_req.id);
+    try std.testing.expectEqual(@as(u32, 0), try wire.integer(start_req.body, 2));
+    var r: [256]u8 = undefined;
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 542, start_req.uid, &.{ 8, 0 }) }, 12);
+    try std.testing.expectEqual(station.Phase.scan_wait, client.phase);
+
+    // Event_StaScanDone (774) transitions to scan_num.
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 3, 774, 1, &.{ 8, 0 }) }, 13);
+    try std.testing.expectEqual(station.Phase.scan_num, client.phase);
+
+    const num_req = try stepRpc(&client, 14, &b);
+    try std.testing.expectEqual(@as(u32, 288), num_req.id);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 544, num_req.uid, &.{ 8, 0, 16, 10 }) }, 15);
+    try std.testing.expectEqual(station.Phase.scan_record, client.phase);
+    try std.testing.expectEqual(@as(u16, 10), client.scan_remaining);
+
+    const samples = [_]struct { ssid: []const u8, rssi: i32, auth: u64 }{
+        .{ .ssid = "Weak", .rssi = -90, .auth = 3 },
+        .{ .ssid = "Strong", .rssi = -42, .auth = 3 },
+        .{ .ssid = "Strong", .rssi = -70, .auth = 3 }, // duplicate, weaker
+        .{ .ssid = "OpenAP", .rssi = -55, .auth = 0 },
+        .{ .ssid = "AP4", .rssi = -60, .auth = 3 },
+        .{ .ssid = "AP5", .rssi = -65, .auth = 3 },
+        .{ .ssid = "AP6", .rssi = -72, .auth = 3 },
+        .{ .ssid = "AP7", .rssi = -75, .auth = 3 },
+        .{ .ssid = "AP8", .rssi = -78, .auth = 3 },
+        .{ .ssid = "AP9", .rssi = -50, .auth = 3 },
+    };
+    for (samples, 0..) |sample, idx| {
+        const rec_req = try stepRpc(&client, 16 + idx * 2, &b);
+        try std.testing.expectEqual(@as(u32, 351), rec_req.id);
+        var rec_buf: [96]u8 = undefined;
+        var rec = wire.Writer{ .out = &rec_buf };
+        try rec.data(2, sample.ssid);
+        try rec.uint(5, @bitCast(@as(i64, sample.rssi)));
+        try rec.uint(6, sample.auth);
+        var body_buf: [128]u8 = undefined;
+        var body = wire.Writer{ .out = &body_buf };
+        try body.uint(1, 0);
+        try body.data(2, rec.slice());
+        try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 607, rec_req.uid, body.slice()) }, 17 + idx * 2);
+    }
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expectEqual(station.ScanPhase.done, client.scan_phase);
+    try std.testing.expectEqual(@as(u8, 8), client.scan_count);
+    try std.testing.expectEqualStrings("Strong", client.scan_aps[0].ssid[0..client.scan_aps[0].ssid_len]);
+    try std.testing.expectEqual(@as(i8, -42), client.scan_aps[0].rssi);
+    try std.testing.expectEqualStrings("AP9", client.scan_aps[1].ssid[0..client.scan_aps[1].ssid_len]);
+    try std.testing.expectEqual(@as(i8, -50), client.scan_aps[1].rssi);
+    try std.testing.expectEqualStrings("OpenAP", client.scan_aps[2].ssid[0..client.scan_aps[2].ssid_len]);
+    try std.testing.expect(client.scan_aps[2].open);
+    try std.testing.expect(client.dhcp_client.?.lease != null);
+}
+
+test "scan timeout and RPC rejection degrade gracefully without failing station" {
+    var client: station.Client = .{};
+    var b: [256]u8 = undefined;
+    client.begin(.scan_only, 0);
+    client.wifi_started = true;
+    client.phase = .scan_wait;
+    client.scan_phase = .waiting;
+    client.deadline = 100;
+    const out = try client.tx(100);
+    try std.testing.expectEqual(@as(usize, 0), out.len);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expectEqual(station.ScanPhase.failed, client.scan_phase);
+
+    // Non-zero scan_start response degrades gracefully.
+    try std.testing.expect(client.requestScan(101));
+    const req = try stepRpc(&client, 102, &b);
+    var r: [64]u8 = undefined;
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 542, req.uid, &.{ 8, 1 }) }, 103);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expectEqual(station.ScanPhase.failed, client.scan_phase);
+
+    // Stray disconnect during idle scan_only does not fail the station.
+    var disc_details: [16]u8 = undefined;
+    var dw = wire.Writer{ .out = &disc_details };
+    try dw.uint(4, 201);
+    var disc_body: [32]u8 = undefined;
+    var db = wire.Writer{ .out = &disc_body };
+    try db.data(2, dw.slice());
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 3, 776, 1, db.slice()) }, 104);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+}
+
+test "Hosted 3.0.10 Network Split adopts IPv4, fetches C6 SNTP time, and keeps split_ip during scan" {
+    var client: station.Client = .{};
+    var b: [256]u8 = undefined;
+    client.beginDual(.auto_saved, 0, true);
+    client.keep_serving = true;
+    client.version = .{ 3, 0, 10 };
+    client.version_known = true;
+    client.peer_rpc_version = 2;
+    client.wifi_started = true;
+    client.connected = true;
+    client.phase = .link;
+
+    // On link-up, Hosted 3.0.10 enters split_address and queries RPC 353 instead of P4 DHCP.
+    const req = try stepRpc(&client, 100, &b);
+    try std.testing.expectEqual(@as(u32, 353), req.id);
+    try std.testing.expectEqual(station.Phase.split_address, client.phase);
+    try std.testing.expect(client.dhcp_client == null);
+
+    // Initial dhcp_up=0 response keeps waiting in split_address without failing.
+    var r: [256]u8 = undefined;
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 609, req.uid, &.{ 8, 0, 16, 1, 24, 0, 80, 0 }) }, 110);
+    try std.testing.expectEqual(station.Phase.split_address, client.phase);
+    try std.testing.expectEqual(@as(u32, 0), client.split_ip);
+    try std.testing.expectEqual(@as(usize, 0), (try client.tx(120)).len);
+
+    // Event_DhcpDnsStatus (777) delivers full IPv4 snapshot and finishes in .done.
+    var ev_buf: [128]u8 = undefined;
+    var ev = wire.Writer{ .out = &ev_buf };
+    try ev.uint(1, 0);
+    try ev.uint(2, 1);
+    try ev.uint(3, 1);
+    try ev.data(4, "192.168.10.42\x00");
+    try ev.data(5, "255.255.255.0\x00");
+    try ev.data(6, "192.168.10.1\x00");
+    try ev.uint(7, 1);
+    try ev.data(8, "192.168.10.1\x00");
+    try ev.uint(10, 0);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 3, 777, 1, ev.slice()) }, 200);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expectEqual(@as(u32, 0xc0a80a2a), client.split_ip);
+    try std.testing.expectEqual(@as(u32, 0xffffff00), client.split_mask);
+    try std.testing.expectEqual(@as(u32, 0xc0a80a01), client.split_gateway);
+    try std.testing.expectEqual(@as(u32, 0xc0a80a01), client.split_dns);
+
+    // Next tx in .done issues C6 SNTP CustomRpc (388).
+    const t_req = try stepRpc(&client, 200, &b);
+    try std.testing.expectEqual(@as(u32, 388), t_req.id);
+    try std.testing.expectEqual(@as(u32, 0x4e54_5151), try wire.integer(t_req.body, 1));
+    const t_raw = (try wire.data(t_req.body, 2)).?;
+    try std.testing.expectEqual(@as(usize, 16), t_raw.len);
+    const req_id = std.mem.readInt(u32, t_raw[4..8], .little);
+    const gen = std.mem.readInt(u64, t_raw[8..16], .little);
+
+    // Accept ack (644) and receive SNTP result event (788).
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 644, t_req.uid, &.{ 8, 0 }) }, 210);
+    var res_data: [32]u8 = @splat(0);
+    res_data[0] = 1;
+    res_data[1] = 1;
+    std.mem.writeInt(u32, res_data[4..8], req_id, .little);
+    std.mem.writeInt(u64, res_data[8..16], gen, .little);
+    std.mem.writeInt(u64, res_data[16..24], 1_798_600_000, .little);
+    var res_buf: [64]u8 = undefined;
+    var rw = wire.Writer{ .out = &res_buf };
+    try rw.uint(1, 0);
+    try rw.uint(2, 0x4e54_5152);
+    try rw.data(3, &res_data);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 3, 788, 1, rw.slice()) }, 220);
+    const sample = client.takeSplitTime().?;
+    try std.testing.expectEqual(@as(u64, 1_798_600_000_000_000), sample.unix_us);
+    try std.testing.expect(client.takeSplitTime() == null);
+
+    // Non-zero CustomRpc ack degrades gracefully without failing station.
+    client.split_time_due = 300;
+    const t_req2 = try stepRpc(&client, 300, &b);
+    try std.testing.expectEqual(@as(u32, 388), t_req2.id);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 644, t_req2.uid, &.{ 8, 1 }) }, 310);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expect(client.split_time_outstanding == null);
+
+    // AP scan preserves split_ip.
+    try std.testing.expect(client.requestScan(400));
+    try std.testing.expectEqual(@as(u32, 0xc0a80a2a), client.split_ip);
+}

@@ -89,7 +89,7 @@ pub const Model = struct {
         password_len: u8,
         field: u8,
         invalid: u8,
-        pending: enum(u8) { none, connect, disconnect },
+        pending: enum(u8) { none, connect, disconnect, forget, scan },
     },
     vm: scheme.Runtime,
     continuation: ScratchDispatch,
@@ -224,6 +224,8 @@ pub const Model = struct {
     fn wifiClose(ctx: *anyopaque) void {
         const self: *Model = @ptrCast(@alignCast(ctx));
         if (self.wifi.pending != .connect) std.crypto.secureZero(u8, std.mem.asBytes(&self.wifi));
+        std.crypto.secureZero(u8, &self.nav.wifi_target_ssid);
+        self.nav.wifi_target_ssid_len = 0;
     }
     fn wifiSnapshot(ctx: *anyopaque, out: *PrivateInputPort.View) bool {
         const self: *Model = @ptrCast(@alignCast(ctx));
@@ -274,6 +276,9 @@ pub const Model = struct {
                     self.wifi.invalid = 1;
                     return false;
                 }
+                std.crypto.secureZero(u8, &self.nav.wifi_target_ssid);
+                @memcpy(self.nav.wifi_target_ssid[0..self.wifi.ssid_len], self.wifi.ssid[0..self.wifi.ssid_len]);
+                self.nav.wifi_target_ssid_len = self.wifi.ssid_len;
                 self.wifi.field = 1;
             } else {
                 if (self.wifi.ssid_len == 0) {
@@ -294,7 +299,26 @@ pub const Model = struct {
     fn beginWifiInput(self: *Model) bool {
         if (self.wifi.pending != .none) return false;
         std.crypto.secureZero(u8, std.mem.asBytes(&self.wifi));
+        std.crypto.secureZero(u8, &self.nav.wifi_target_ssid);
+        self.nav.wifi_target_ssid_len = 0;
         return self.attachPrivateInput(.{ .context = self, .key = wifiKey, .close = wifiClose, .snapshot = wifiSnapshot });
+    }
+    fn beginWifiInputWithSsid(self: *Model, ssid: []const u8) bool {
+        if (self.wifi.pending != .none or ssid.len == 0 or ssid.len > self.wifi.ssid.len) return false;
+        std.crypto.secureZero(u8, std.mem.asBytes(&self.wifi));
+        std.crypto.secureZero(u8, &self.nav.wifi_target_ssid);
+        @memcpy(self.wifi.ssid[0..ssid.len], ssid);
+        self.wifi.ssid_len = @intCast(ssid.len);
+        @memcpy(self.nav.wifi_target_ssid[0..ssid.len], ssid);
+        self.nav.wifi_target_ssid_len = @intCast(ssid.len);
+        self.wifi.field = 1;
+        if (!self.attachPrivateInput(.{ .context = self, .key = wifiKey, .close = wifiClose, .snapshot = wifiSnapshot })) {
+            std.crypto.secureZero(u8, std.mem.asBytes(&self.wifi));
+            std.crypto.secureZero(u8, &self.nav.wifi_target_ssid);
+            self.nav.wifi_target_ssid_len = 0;
+            return false;
+        }
+        return true;
     }
     pub fn wifiPending(self: *const Model) u8 {
         return @backingInt(self.wifi.pending);
@@ -314,10 +338,12 @@ pub const Model = struct {
         const pending = self.wifi.pending;
         if (pending == .none) return true;
         defer self.wifiConsumed();
-        if (pending == .connect) {
-            Backend.configure(.{ .network = .{ .ssid = self.wifiSsid(), .password = self.wifiPassword() } }) catch return false;
-        } else {
-            Backend.configure(.disabled) catch return false;
+        switch (pending) {
+            .none => {},
+            .connect => Backend.configure(.{ .persist_network = .{ .ssid = self.wifiSsid(), .password = self.wifiPassword() } }) catch return false,
+            .disconnect => Backend.configure(.disabled) catch return false,
+            .forget => Backend.forget() catch return false,
+            .scan => Backend.startScan() catch return false,
         }
         return true;
     }
@@ -325,6 +351,56 @@ pub const Model = struct {
         if (self.nav.wifi_status == status and self.nav.wifi_ip == ip) return;
         self.nav.wifi_status = status;
         self.nav.wifi_ip = ip;
+        self.changed();
+    }
+    pub inline fn setWifiDetails(self: *Model, ssid: []const u8, saved: bool) void {
+        const len = @min(ssid.len, self.nav.wifi_ssid.len);
+        const same = self.nav.wifi_saved == saved and self.nav.wifi_ssid_len == len and std.mem.eql(u8, self.nav.wifi_ssid[0..self.nav.wifi_ssid_len], ssid[0..len]);
+        if (same) return;
+        @memset(&self.nav.wifi_ssid, 0);
+        @memcpy(self.nav.wifi_ssid[0..len], ssid[0..len]);
+        self.nav.wifi_ssid_len = @intCast(len);
+        self.nav.wifi_saved = saved;
+        self.changed();
+    }
+    pub inline fn setWifiScan(self: *Model, state: navigation.WifiScanState, aps: anytype) void {
+        var changed_any = self.nav.wifi_scan_state != state;
+        const count: u8 = @intCast(@min(aps.len, self.nav.wifi_scan_aps.len));
+        if (self.nav.wifi_scan_count != count) changed_any = true;
+        for (0..count) |i| {
+            const src = aps[i];
+            const dst = &self.nav.wifi_scan_aps[i];
+            if (dst.ssid_len != src.ssid_len or dst.rssi != src.rssi or dst.open != src.open or !std.mem.eql(u8, dst.ssid[0..dst.ssid_len], src.ssid[0..src.ssid_len])) {
+                changed_any = true;
+                break;
+            }
+        }
+        if (!changed_any) return;
+        self.nav.wifi_scan_state = state;
+        self.nav.wifi_scan_count = count;
+        if (count == 0) {
+            self.nav.wifi_scan_selected = 0;
+        } else if (self.nav.wifi_scan_selected >= count) {
+            self.nav.wifi_scan_selected = count - 1;
+        }
+        for (0..count) |i| {
+            self.nav.wifi_scan_aps[i] = .{
+                .ssid = aps[i].ssid,
+                .ssid_len = aps[i].ssid_len,
+                .rssi = aps[i].rssi,
+                .open = aps[i].open,
+            };
+        }
+        self.changed();
+    }
+    pub inline fn setClock(self: *Model, valid: bool, year: u16, month: u8, day: u8, hour: u8, minute: u8) void {
+        if (self.nav.rtc_valid == valid and self.nav.rtc_year == year and self.nav.rtc_month == month and self.nav.rtc_day == day and self.nav.rtc_hour == hour and self.nav.rtc_minute == minute) return;
+        self.nav.rtc_valid = valid;
+        self.nav.rtc_year = year;
+        self.nav.rtc_month = month;
+        self.nav.rtc_day = day;
+        self.nav.rtc_hour = hour;
+        self.nav.rtc_minute = minute;
         self.changed();
     }
     fn changed(self: *Model) void {
@@ -579,6 +655,16 @@ pub const Model = struct {
         }
         if (self.nav.screen == .wifi) switch (key) {
             .text => |byte| switch (byte) {
+                's', 'S' => {
+                    if (self.nav.wifi_status == .unavailable) return;
+                    self.nav.wifi_apply_failed = false;
+                    if (self.wifi.pending == .none) {
+                        self.wifi.pending = .scan;
+                        self.nav.wifi_scan_state = .scanning;
+                    }
+                    self.changed();
+                    return;
+                },
                 'c', 'C' => {
                     if (self.nav.wifi_status == .unavailable) return;
                     self.nav.wifi_apply_failed = false;
@@ -592,7 +678,45 @@ pub const Model = struct {
                     self.changed();
                     return;
                 },
+                'f', 'F' => {
+                    if (self.nav.wifi_status == .unavailable) return;
+                    self.nav.wifi_apply_failed = false;
+                    if (self.wifi.pending == .none) self.wifi.pending = .forget;
+                    self.changed();
+                    return;
+                },
+                '1'...'8' => {
+                    if (self.nav.wifi_status == .unavailable) return;
+                    const idx: u8 = byte - '1';
+                    if (idx < self.nav.wifi_scan_count) {
+                        self.nav.wifi_scan_selected = idx;
+                        self.nav.wifi_apply_failed = false;
+                        if (!self.beginWifiInputWithSsid(self.nav.wifi_scan_aps[idx].slice())) self.status = .invalid_input;
+                        return;
+                    }
+                },
                 else => {},
+            },
+            .up => {
+                if (self.nav.wifi_scan_count > 0 and self.nav.wifi_scan_selected > 0) {
+                    self.nav.wifi_scan_selected -= 1;
+                    self.changed();
+                }
+                return;
+            },
+            .down => {
+                if (self.nav.wifi_scan_count > 0 and self.nav.wifi_scan_selected + 1 < self.nav.wifi_scan_count) {
+                    self.nav.wifi_scan_selected += 1;
+                    self.changed();
+                }
+                return;
+            },
+            .enter => {
+                if (self.nav.wifi_status != .unavailable and self.nav.wifi_scan_count > 0) {
+                    self.nav.wifi_apply_failed = false;
+                    if (!self.beginWifiInputWithSsid(self.nav.wifi_scan_aps[self.nav.wifi_scan_selected].slice())) self.status = .invalid_input;
+                    return;
+                }
             },
             else => {},
         };
@@ -882,10 +1006,25 @@ pub const Model = struct {
             if (soft_keyboard.containsIn(x, y, self.touchOrientation())) return; // Gaps between keys.
         }
         if (self.terminal != null) return;
-        if (self.nav.screen == .wifi and self.private_input == null and y >= 215 and y < 285) {
-            const midpoint: u32 = if (self.portrait_touch) 360 else 640;
-            self.handle(.{ .text = if (x < midpoint) 'c' else 'd' });
-            return;
+        if (self.nav.screen == .wifi and self.private_input == null) {
+            if (y >= 215 and y < 275) {
+                const width: u32 = if (self.portrait_touch) 720 else 1280;
+                const quarter = width / 4;
+                const ch: u8 = if (x < quarter) 's' else if (x < quarter * 2) 'c' else if (x < quarter * 3) 'd' else 'f';
+                self.handle(.{ .text = ch });
+                return;
+            }
+            if (self.nav.wifi_scan_count > 0 and self.nav.wifi_status != .unavailable) {
+                const row_top: u32 = if (self.portrait_touch) 350 else 340;
+                const row_height: u32 = if (self.portrait_touch) 56 else 38;
+                if (y >= row_top and y < row_top + @as(u32, self.nav.wifi_scan_count) * row_height) {
+                    const idx: u8 = @intCast((y - row_top) / row_height);
+                    self.nav.wifi_scan_selected = idx;
+                    self.nav.wifi_apply_failed = false;
+                    if (!self.beginWifiInputWithSsid(self.nav.wifi_scan_aps[idx].slice())) self.status = .invalid_input;
+                    return;
+                }
+            }
         }
         if (self.nav.screen == .examples or self.nav.screen == .exercise) {
             if (self.learning) |l| {
@@ -1244,10 +1383,12 @@ pub const Model = struct {
 
 test "Wi-Fi private input masks and clears credentials on submission and cancel" {
     const Backend = struct {
-        const Join = union(enum) { disabled, network: struct { ssid: []const u8, password: []const u8 } };
+        const Join = union(enum) { disabled, persist_network: struct { ssid: []const u8, password: []const u8 } };
         var called = false;
         var rejected = false;
         var disconnected = false;
+        var forgotten = false;
+        var scanned = false;
         fn configure(join: Join) error{Rejected}!void {
             called = true;
             if (rejected) return error.Rejected;
@@ -1255,7 +1396,15 @@ test "Wi-Fi private input masks and clears credentials on submission and cancel"
                 disconnected = true;
                 return;
             }
-            if (join != .network or !std.mem.eql(u8, join.network.ssid, "My AP") or !std.mem.eql(u8, join.network.password, "secret123")) return error.Rejected;
+            if (join != .persist_network or !std.mem.eql(u8, join.persist_network.ssid, "My AP") or !std.mem.eql(u8, join.persist_network.password, "secret123")) return error.Rejected;
+        }
+        fn forget() error{Rejected}!void {
+            called = true;
+            forgotten = true;
+        }
+        fn startScan() error{Rejected}!void {
+            called = true;
+            scanned = true;
         }
     };
     var model: Model = undefined;
@@ -1312,6 +1461,52 @@ test "Wi-Fi private input masks and clears credentials on submission and cancel"
     try std.testing.expect(model.applyWifi(Backend));
     try std.testing.expect(Backend.disconnected);
     try std.testing.expect(std.mem.allEqual(u8, std.mem.asBytes(&model.wifi), 0));
+
+    // Forget and scan dispatch cleanly.
+    Backend.forgotten = false;
+    model.handle(.{ .text = 'f' });
+    try std.testing.expect(model.applyWifi(Backend));
+    try std.testing.expect(Backend.forgotten);
+    Backend.scanned = false;
+    model.handle(.{ .text = 's' });
+    try std.testing.expectEqual(navigation.WifiScanState.scanning, model.nav.wifi_scan_state);
+    try std.testing.expect(model.applyWifi(Backend));
+    try std.testing.expect(Backend.scanned);
+
+    // Selecting a scanned AP jumps directly to field=1 with public target SSID.
+    var aps = [_]navigation.WifiScanEntry{ .{}, .{} };
+    @memcpy(aps[0].ssid[0..5], "My AP");
+    aps[0].ssid_len = 5;
+    aps[0].rssi = -48;
+    @memcpy(aps[1].ssid[0..6], "CafeAP");
+    aps[1].ssid_len = 6;
+    aps[1].rssi = -70;
+    aps[1].open = true;
+    model.setWifiScan(.ready, aps[0..]);
+    try std.testing.expectEqual(@as(u8, 2), model.nav.wifi_scan_count);
+    model.handle(.{ .text = '1' });
+    try std.testing.expect(model.private_input != null);
+    try std.testing.expectEqual(@as(u8, 1), model.wifi.field);
+    try std.testing.expectEqualStrings("My AP", model.nav.wifi_target_ssid[0..model.nav.wifi_target_ssid_len]);
+    try std.testing.expect(model.privateInputSnapshot(&view));
+    try std.testing.expectEqual(@as(usize, 0), view.text_length);
+    model.handle(.escape);
+    try std.testing.expectEqual(@as(u8, 0), model.nav.wifi_target_ssid_len);
+    try std.testing.expect(std.mem.allEqual(u8, std.mem.asBytes(&model.wifi), 0));
+
+    // Arrow + Enter selection and touch selection work cleanly.
+    model.nav.screen = .wifi;
+    model.handle(.down);
+    try std.testing.expectEqual(@as(u8, 1), model.nav.wifi_scan_selected);
+    model.handle(.enter);
+    try std.testing.expectEqualStrings("CafeAP", model.nav.wifi_target_ssid[0..model.nav.wifi_target_ssid_len]);
+    model.handle(.escape);
+    model.nav.screen = .wifi;
+    model.portrait_touch = false;
+    model.touchNow(100, 345);
+    try std.testing.expectEqual(@as(u8, 0), model.nav.wifi_scan_selected);
+    try std.testing.expectEqualStrings("My AP", model.nav.wifi_target_ssid[0..model.nav.wifi_target_ssid_len]);
+    model.handle(.escape);
 }
 
 test "private input bypasses editor and deferred queues and clears on detach" {

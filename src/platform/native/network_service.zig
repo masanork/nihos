@@ -444,6 +444,9 @@ noinline fn stop(err: anyerror, now: ?u64) linksection(if (@hasDecl(options, "xy
         phase = .failed;
         return;
     }
+    if (configuration.mode == .forget or configuration.mode == .scan_only) {
+        configuration.* = .{};
+    }
     // Retry indefinitely with bounded delay and no retained addresses/output.
     const seconds: u64 = @min(@as(u64, 60), @as(u64, 1) << @as(u6, @intCast(@min(failures, 6))));
     failures +|= 1;
@@ -536,6 +539,16 @@ noinline fn step(now: u64) linksection(".flash.text.time") !void {
             report.acquisitions +|= 1;
         }
         if (ready_at == null) ready_at = stamp;
+        if (ready_at) |since| if (stamp - since >= 30_000_000) {
+            failures = 0;
+        };
+    }
+    if (client.split_ip != 0) {
+        if (!attempt_bound) {
+            attempt_bound = true;
+            report.acquisitions +|= 1;
+        }
+        if (client.phase == .done and ready_at == null) ready_at = stamp;
         if (ready_at) |since| if (stamp - since >= 30_000_000) {
             failures = 0;
         };
@@ -714,11 +727,17 @@ pub fn snapshot() Report {
     var result = report;
     result.phase = @backingInt(phase);
     result.station = @backingInt(client.phase);
-    result.configured = @intFromBool(configuration.mode != .disabled);
+    result.configured = @intFromBool(switch (configuration.mode) {
+        .disabled, .forget, .scan_only => false,
+        .auto_saved => client.has_saved_network or client.phase == .connect or client.phase == .link or client.phase == .lease or client.phase == .split_address,
+        .saved, .network, .persist_network => true,
+    });
     result.capabilities = client.peer_capabilities;
     result.bluetooth_status = client.bluetooth_status;
     if (c6_offload and offload_active) {
         if (state_storage.offload.addresses.address) |address| result.ip = address.ip;
+    } else if (client.split_ip != 0) {
+        result.ip = client.split_ip;
     } else if (client.dhcp_client) |v4| {
         if (v4.lease) |lease| result.ip = lease.ip;
     }
@@ -748,6 +767,43 @@ pub fn configure(join: hosted.Join) !void {
     try configuration.set(join);
     nih_c6_reset(0);
     startAttempt(now);
+}
+
+pub inline fn forget() !void {
+    try configure(.forget);
+}
+
+pub inline fn startScan() !void {
+    if (phase == .off) return error.NotStarted;
+    if (phase == .active and client.phase == .done and client.wifi_started) {
+        const now = clock.counter() orelse return error.Clock;
+        if (client.requestScan(now)) {
+            limit = now +| 20_000_000;
+            return;
+        }
+        return error.Busy;
+    }
+    try configure(.scan_only);
+}
+
+pub inline fn currentSsid() []const u8 {
+    return if (phase != .off) client.saved_ssid[0..client.saved_ssid_len] else "";
+}
+
+pub inline fn hasSavedNetwork() bool {
+    return phase != .off and client.has_saved_network;
+}
+
+pub inline fn scanPhase() hosted.ScanPhase {
+    return if (phase != .off) client.scan_phase else .idle;
+}
+
+pub inline fn usingSplit() bool {
+    return phase != .off and client.split_ip != 0;
+}
+
+pub inline fn scanAps() []const hosted.ScanAp {
+    return if (phase != .off) client.scan_aps[0..client.scan_count] else &.{};
 }
 
 /// Called after the station's own tx() maintenance. Shares its monotonic epoch;
@@ -821,6 +877,7 @@ pub fn takeTime() ?hosted.sntp.Sample {
     if (c6_offload and offload_active) {
         return hosted.c6_time_policy.take(&offload_sample, now, state_storage.offload.addresses.current(state_storage.offload.clock.generation) != null);
     }
+    if (client.takeSplitTime()) |sample| return sample;
     return state_storage.time.take(now);
 }
 

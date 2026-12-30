@@ -37,7 +37,24 @@ pub const ble = @import("ble_hci.zig");
 pub const dhcp = @import("dhcp.zig");
 pub const sntp = @import("sntp.zig");
 pub const ipv6 = @import("ipv6.zig");
-pub const Join = union(enum) { disabled, saved, network: struct { ssid: []const u8, password: []const u8 } };
+pub const Network = struct { ssid: []const u8, password: []const u8 };
+pub const Join = union(enum) {
+    disabled,
+    saved,
+    auto_saved,
+    forget,
+    scan_only,
+    network: Network,
+    persist_network: Network,
+};
+pub const max_scan_aps = 8;
+pub const ScanAp = struct {
+    ssid: [32]u8 = @splat(0),
+    ssid_len: u8 = 0,
+    rssi: i8 = -127,
+    open: bool = false,
+};
+pub const ScanPhase = enum(u8) { idle, starting, waiting, get_num, get_record, done, failed };
 /// Owned, bounded provider boundary. JSON is only the initial provider; a later
 /// settings/SQLite service can replace it without retaining borrowed strings.
 pub const Configuration = struct {
@@ -45,10 +62,13 @@ pub const Configuration = struct {
     password: [63]u8 = @splat(0),
     ssid_len: u8 = 0,
     password_len: u8 = 0,
-    mode: enum { disabled, saved, network } = .disabled,
+    mode: enum { disabled, saved, auto_saved, forget, scan_only, network, persist_network } = .disabled,
     pub fn set(self: *Configuration, join: Join) error{InvalidArgument}!void {
-        if (join == .network) {
-            const net = join.network;
+        const maybe_net = switch (join) {
+            .network, .persist_network => |net| net,
+            else => null,
+        };
+        if (maybe_net) |net| {
             if (net.ssid.len == 0 or net.ssid.len > 32 or net.password.len > 63) return error.InvalidArgument;
             for (net.ssid) |b| if (b < 32 or b == 127) return error.InvalidArgument;
             for (net.password) |b| if (b < 32 or b == 127) return error.InvalidArgument;
@@ -58,8 +78,18 @@ pub const Configuration = struct {
         switch (join) {
             .disabled => {},
             .saved => self.mode = .saved,
+            .auto_saved => self.mode = .auto_saved,
+            .forget => self.mode = .forget,
+            .scan_only => self.mode = .scan_only,
             .network => |net| {
                 self.mode = .network;
+                self.ssid_len = @intCast(net.ssid.len);
+                self.password_len = @intCast(net.password.len);
+                @memcpy(self.ssid[0..net.ssid.len], net.ssid);
+                @memcpy(self.password[0..net.password.len], net.password);
+            },
+            .persist_network => |net| {
+                self.mode = .persist_network;
                 self.ssid_len = @intCast(net.ssid.len);
                 self.password_len = @intCast(net.password.len);
                 @memcpy(self.ssid[0..net.ssid.len], net.ssid);
@@ -71,11 +101,15 @@ pub const Configuration = struct {
         return switch (self.mode) {
             .disabled => .disabled,
             .saved => .saved,
+            .auto_saved => .auto_saved,
+            .forget => .forget,
+            .scan_only => .scan_only,
             .network => .{ .network = .{ .ssid = self.ssid[0..self.ssid_len], .password = self.password[0..self.password_len] } },
+            .persist_network => .{ .persist_network = .{ .ssid = self.ssid[0..self.ssid_len], .password = self.password[0..self.password_len] } },
         };
     }
 };
-pub const Phase = enum { handshake, version, init_wifi, storage, mode, start, ps, mac, config, connect, link, lease, done, failed, bt_init, bt_enable };
+pub const Phase = enum { handshake, version, init_wifi, storage, mode, start, ps, mac, config, connect, link, lease, done, failed, bt_init, bt_enable, get_config, restore, scan_start, scan_wait, scan_num, scan_record, split_address };
 pub const Error = wire.Error || dhcp.Error || ipv6.Error || error{ Timeout, Disconnected, InvalidArgument };
 pub const Client = struct {
     join: Join = .saved,
@@ -117,6 +151,155 @@ pub const Client = struct {
     tx_ipv6: bool = false,
     /// Opt-in integration path; owner must bound session/address lifetime.
     keep_serving: bool = false,
+    saved_ssid: [32]u8 = @splat(0),
+    saved_ssid_len: u8 = 0,
+    has_saved_network: bool = false,
+    wifi_started: bool = false,
+    scan_phase: ScanPhase = .idle,
+    scan_remaining: u16 = 0,
+    scan_aps: [max_scan_aps]ScanAp = @splat(.{}),
+    scan_count: u8 = 0,
+    split_ip: u32 = 0,
+    split_mask: u32 = 0,
+    split_gateway: u32 = 0,
+    split_dns: u32 = 0,
+    split_generation: u64 = 1,
+    split_next_poll: u64 = 0,
+    split_time_id: u32 = 1,
+    split_time_outstanding: ?u32 = null,
+    split_time_uid: u32 = 0,
+    split_time_due: u64 = 0,
+    split_time_sample: ?sntp.Sample = null,
+
+    pub inline fn isHostedSplit(self: *const Client) bool {
+        return self.keep_serving and self.version_known and ((std.mem.eql(u32, &self.version, &.{ 3, 0, 10 }) and self.peer_rpc_version == 2) or std.mem.eql(u32, &self.version, &.{ 2, 13, 1 }));
+    }
+
+    pub inline fn takeSplitTime(self: *Client) ?sntp.Sample {
+        const sample = self.split_time_sample orelse return null;
+        self.split_time_sample = null;
+        return sample;
+    }
+
+    inline fn parseSplitIpv4(raw: []const u8) ?u32 {
+        const end = std.mem.indexOfScalar(u8, raw, 0) orelse raw.len;
+        const text = raw[0..end];
+        if (text.len < 7 or text.len > 15) return null;
+        var result: u32 = 0;
+        var octet: u32 = 0;
+        var digits: u8 = 0;
+        var dots: u8 = 0;
+        for (text) |ch| {
+            if (ch == '.') {
+                if (digits == 0 or dots >= 3 or octet > 255) return null;
+                result = (result << 8) | octet;
+                octet = 0;
+                digits = 0;
+                dots += 1;
+            } else if (ch >= '0' and ch <= '9') {
+                if (digits >= 3) return null;
+                octet = octet * 10 + (ch - '0');
+                digits += 1;
+            } else return null;
+        }
+        if (digits == 0 or dots != 3 or octet > 255) return null;
+        return (result << 8) | octet;
+    }
+
+    inline fn applySplitStatus(self: *Client, body: []const u8, now: u64) bool {
+        const iface = wire.integer(body, 1) catch return false;
+        const link_up = wire.integer(body, 2) catch return false;
+        const dhcp_up = wire.integer(body, 3) catch return false;
+        const resp = wire.integer(body, 10) catch return false;
+        if (iface != 0 or resp != 0) return false;
+        if (dhcp_up == 0 or link_up == 0) {
+            self.split_ip = 0;
+            self.split_mask = 0;
+            self.split_gateway = 0;
+            self.split_dns = 0;
+            return false;
+        }
+        const ip_raw = (wire.data(body, 4) catch null) orelse return false;
+        const ip = parseSplitIpv4(ip_raw) orelse return false;
+        const first = ip >> 24;
+        if (first == 0 or first == 127 or first >= 224 or ip >> 16 == 0xa9fe) return false;
+        const mask = if (wire.data(body, 5) catch null) |m| (parseSplitIpv4(m) orelse 0) else 0;
+        const gateway = if (wire.data(body, 6) catch null) |g| (parseSplitIpv4(g) orelse 0) else 0;
+        const dns = if (wire.data(body, 8) catch null) |d| (parseSplitIpv4(d) orelse 0) else 0;
+        if (self.split_ip != ip) {
+            self.split_generation +%= 1;
+            if (self.split_generation == 0) self.split_generation = 1;
+        }
+        self.split_ip = ip;
+        self.split_mask = mask;
+        self.split_gateway = gateway;
+        self.split_dns = dns;
+        if (self.split_time_due == 0) self.split_time_due = now;
+        return true;
+    }
+
+    pub inline fn requestScan(self: *Client, now: u64) bool {
+        if (self.phase != .done or !self.wifi_started) return false;
+        switch (self.scan_phase) {
+            .idle, .done, .failed => {},
+            else => return false,
+        }
+        self.scan_aps = @splat(.{});
+        self.scan_count = 0;
+        self.scan_remaining = 0;
+        self.scan_phase = .starting;
+        self.advance(.scan_start, now);
+        return true;
+    }
+
+    inline fn parseAsciiSsid(raw: []const u8) ?[]const u8 {
+        const end = std.mem.indexOfScalar(u8, raw, 0) orelse raw.len;
+        const ssid = raw[0..end];
+        if (ssid.len == 0 or ssid.len > 32) return null;
+        for (ssid) |b| if (b < 32 or b > 126) return null;
+        return ssid;
+    }
+
+    inline fn insertScanAp(self: *Client, raw_ssid: []const u8, rssi_raw: u64, authmode: u64) void {
+        const ssid = parseAsciiSsid(raw_ssid) orelse return;
+        const rssi_i32: i32 = @truncate(@as(i64, @bitCast(rssi_raw)));
+        const rssi: i8 = @intCast(std.math.clamp(rssi_i32, -127, 0));
+        const is_open = authmode == 0;
+        // Deduplicate by SSID, keeping the strongest RSSI observed.
+        var found: ?usize = null;
+        for (self.scan_aps[0..self.scan_count], 0..) |*entry, i| {
+            if (entry.ssid_len == ssid.len and std.mem.eql(u8, entry.ssid[0..entry.ssid_len], ssid)) {
+                if (rssi > entry.rssi) {
+                    entry.rssi = rssi;
+                    entry.open = is_open;
+                }
+                found = i;
+                break;
+            }
+        }
+        if (found == null) {
+            if (self.scan_count < max_scan_aps) {
+                var entry = ScanAp{ .ssid_len = @intCast(ssid.len), .rssi = rssi, .open = is_open };
+                @memcpy(entry.ssid[0..ssid.len], ssid);
+                self.scan_aps[self.scan_count] = entry;
+                self.scan_count += 1;
+            } else if (rssi > self.scan_aps[max_scan_aps - 1].rssi) {
+                var entry = ScanAp{ .ssid_len = @intCast(ssid.len), .rssi = rssi, .open = is_open };
+                @memcpy(entry.ssid[0..ssid.len], ssid);
+                self.scan_aps[max_scan_aps - 1] = entry;
+            } else return;
+        }
+        // Keep sorted by RSSI descending.
+        var i: usize = 1;
+        while (i < self.scan_count) : (i += 1) {
+            const current = self.scan_aps[i];
+            var j = i;
+            while (j > 0 and current.rssi > self.scan_aps[j - 1].rssi) : (j -= 1) {
+                self.scan_aps[j] = self.scan_aps[j - 1];
+            }
+            self.scan_aps[j] = current;
+        }
+    }
 
     pub fn begin(self: *Client, join: Join, now: u64) void {
         self.beginDual(join, now, false);
@@ -187,17 +370,66 @@ pub const Client = struct {
             3 => {
                 const response = try wire.rpc(frame.payload);
                 if (response.kind == 3) {
+                    if (response.id == 774 and self.phase == .scan_wait) {
+                        self.scan_phase = .get_num;
+                        self.advance(.scan_num, now);
+                        return;
+                    }
+                    if (response.id == 777 and self.keep_serving) {
+                        const has_ip = self.applySplitStatus(response.body, now);
+                        if (has_ip and (self.phase == .split_address or (self.phase == .link and self.connected))) {
+                            self.advance(.done, now);
+                        }
+                        return;
+                    }
+                    if (response.id == 788 and self.keep_serving) {
+                        const status = wire.integer(response.body, 1) catch 1;
+                        const msg_id = wire.integer(response.body, 2) catch 0;
+                        const raw = (wire.data(response.body, 3) catch null) orelse return;
+                        if (status == 0 and msg_id == 0x4e54_5152 and raw.len == 32 and raw[0] == 1 and raw[1] <= 1) {
+                            const req_id = std.mem.readInt(u32, raw[4..8], .little);
+                            const gen = std.mem.readInt(u64, raw[8..16], .little);
+                            if (self.split_time_outstanding == req_id and gen == self.split_generation) {
+                                self.split_time_outstanding = null;
+                                self.split_time_uid = 0;
+                                const seconds = std.mem.readInt(u64, raw[16..24], .little);
+                                if (raw[1] == 1 and seconds >= 1_700_000_000) {
+                                    self.split_time_sample = .{ .unix_us = seconds * 1_000_000, .received = now, .stratum = 0, .rtt_us = 0 };
+                                    self.split_time_due = now +| (6 * 3600 * 1_000_000);
+                                } else {
+                                    self.split_time_due = now +| 10_000_000;
+                                }
+                            }
+                        }
+                        return;
+                    }
                     if (response.id == 775) self.connected = true;
                     if (response.id == 776) {
+                        const was_connected = self.connected;
                         self.connected = false;
+                        self.split_ip = 0;
+                        self.split_mask = 0;
+                        self.split_gateway = 0;
+                        self.split_dns = 0;
+                        self.split_time_outstanding = null;
+                        self.split_time_uid = 0;
+                        self.split_time_due = 0;
                         const details = (try wire.data(response.body, 2)) orelse return error.Malformed;
                         self.disconnect_reason = try wire.integer(details, 4);
-                        if (@backingInt(self.phase) >= @backingInt(Phase.connect)) {
+                        if (was_connected or self.dhcp_client != null or self.ipv6_client != null or self.phase == .connect or self.phase == .link or self.phase == .lease or self.phase == .split_address) {
                             self.dhcp_client = null;
                             self.ipv6_client = null;
                             self.phase = .failed;
                             return error.Disconnected;
                         }
+                    }
+                    return;
+                }
+                if (response.id == 644 and self.phase == .done and self.split_time_uid != 0 and response.uid == self.split_time_uid) {
+                    self.split_time_uid = 0;
+                    if ((wire.integer(response.body, 1) catch 1) != 0) {
+                        self.split_time_outstanding = null;
+                        self.split_time_due = now +| 60_000_000;
                     }
                     return;
                 }
@@ -220,7 +452,8 @@ pub const Client = struct {
                     }
                     return;
                 }
-                if (self.rpc_status != 0 and self.phase != .version) {
+                const allow_nonzero = self.phase == .version or self.phase == .get_config or self.phase == .scan_start or self.phase == .scan_num or self.phase == .scan_record or self.phase == .split_address;
+                if (self.rpc_status != 0 and !allow_nonzero) {
                     self.phase = .failed;
                     return error.Rejected;
                 }
@@ -235,22 +468,125 @@ pub const Client = struct {
                         self.afterVersion(now);
                     },
                     .init_wifi => self.advance(.storage, now),
-                    .storage => self.advance(.mode, now),
+                    .storage => self.advance(if (self.join == .forget) .restore else .mode, now),
+                    .restore => {
+                        @memset(&self.saved_ssid, 0);
+                        self.saved_ssid_len = 0;
+                        self.has_saved_network = false;
+                        self.advance(.done, now);
+                    },
                     .mode => self.advance(.start, now),
-                    .start => self.advance(.ps, now),
+                    .start => {
+                        self.wifi_started = true;
+                        self.advance(.ps, now);
+                    },
                     .ps => self.advance(.mac, now),
                     .mac => {
                         const mac = (try wire.data(response.body, 1)) orelse return error.Malformed;
                         if (mac.len != 6 or mac[0] & 1 != 0 or std.mem.allEqual(u8, mac, 0)) return error.Malformed;
                         @memcpy(&self.mac_address, mac);
-                        self.advance(if (self.join == .saved) .connect else .config, now);
+                        switch (self.join) {
+                            .saved => self.advance(.connect, now),
+                            .auto_saved => self.advance(.get_config, now),
+                            .scan_only => {
+                                self.scan_aps = @splat(.{});
+                                self.scan_count = 0;
+                                self.scan_remaining = 0;
+                                self.scan_phase = .starting;
+                                self.advance(.scan_start, now);
+                            },
+                            else => self.advance(.config, now),
+                        }
                     },
-                    .config => self.advance(.connect, now),
+                    .get_config => {
+                        @memset(&self.saved_ssid, 0);
+                        self.saved_ssid_len = 0;
+                        self.has_saved_network = false;
+                        if (self.rpc_status == 0) {
+                            const cfg = (wire.data(response.body, 3) catch null) orelse null;
+                            const sta = if (cfg) |c| (wire.data(c, 2) catch null) else null;
+                            const raw_ssid = if (sta) |s| (wire.data(s, 1) catch null) else null;
+                            if (raw_ssid) |raw| if (parseAsciiSsid(raw)) |ssid| {
+                                @memcpy(self.saved_ssid[0..ssid.len], ssid);
+                                self.saved_ssid_len = @intCast(ssid.len);
+                                self.has_saved_network = true;
+                            };
+                        }
+                        self.advance(if (self.has_saved_network) .connect else .done, now);
+                    },
+                    .config => {
+                        const net = switch (self.join) {
+                            .network, .persist_network => |n| n,
+                            else => return error.Malformed,
+                        };
+                        @memset(&self.saved_ssid, 0);
+                        @memcpy(self.saved_ssid[0..net.ssid.len], net.ssid);
+                        self.saved_ssid_len = @intCast(net.ssid.len);
+                        self.has_saved_network = self.join == .persist_network;
+                        self.advance(.connect, now);
+                    },
                     .connect => self.advance(.link, now),
+                    .scan_start => {
+                        if (self.rpc_status != 0) {
+                            self.scan_phase = .failed;
+                            self.advance(.done, now);
+                        } else {
+                            self.scan_phase = .waiting;
+                            self.advance(.scan_wait, now);
+                            self.deadline = now + 10_000_000;
+                        }
+                    },
+                    .scan_num => {
+                        if (self.rpc_status != 0) {
+                            self.scan_phase = .failed;
+                            self.advance(.done, now);
+                        } else {
+                            const count = wire.integer(response.body, 2) catch 0;
+                            self.scan_remaining = @intCast(@min(count, 32));
+                            if (self.scan_remaining == 0) {
+                                self.scan_phase = .done;
+                                self.advance(.done, now);
+                            } else {
+                                self.scan_phase = .get_record;
+                                self.advance(.scan_record, now);
+                            }
+                        }
+                    },
+                    .scan_record => {
+                        if (self.rpc_status != 0) {
+                            self.scan_phase = .done;
+                            self.advance(.done, now);
+                        } else {
+                            const rec = (wire.data(response.body, 2) catch null) orelse null;
+                            if (rec) |r| {
+                                const raw_ssid = (wire.data(r, 2) catch null) orelse &.{};
+                                const rssi_raw = wire.integer(r, 5) catch 0;
+                                const authmode = wire.integer(r, 6) catch 0;
+                                self.insertScanAp(raw_ssid, rssi_raw, authmode);
+                            }
+                            if (self.scan_remaining > 1) {
+                                self.scan_remaining -= 1;
+                                self.advance(.scan_record, now);
+                            } else {
+                                self.scan_remaining = 0;
+                                self.scan_phase = .done;
+                                self.advance(.done, now);
+                            }
+                        }
+                    },
+                    .split_address => {
+                        if (self.rpc_status == 0 and self.applySplitStatus(response.body, now)) {
+                            self.advance(.done, now);
+                        } else {
+                            self.transmitted = false;
+                            self.active_id = null;
+                            self.split_next_poll = now + 1_500_000;
+                        }
+                    },
                     else => return error.Malformed,
                 }
             },
-            1 => if (self.phase == .lease or (self.phase == .done and self.keep_serving)) {
+            1 => if (self.phase == .lease or ((self.phase == .done or self.phase == .scan_start or self.phase == .scan_wait or self.phase == .scan_num or self.phase == .scan_record) and self.keep_serving and (self.dhcp_client != null or self.ipv6_client != null))) {
                 if (self.keep_serving) try self.maintain(now);
                 if (self.dhcp_client) |*v4| {
                     const old_phase = v4.phase;
@@ -307,6 +643,31 @@ pub const Client = struct {
                     return self.encodeFrame(wire.station_interface, packet);
                 }
             }
+            if (self.isHostedSplit() and self.split_ip != 0 and self.split_time_due != 0 and now >= self.split_time_due) {
+                if (self.split_time_outstanding != null) {
+                    self.split_time_outstanding = null;
+                    self.split_time_uid = 0;
+                    self.split_time_due = now +| 10_000_000;
+                } else if (self.uid < std.math.maxInt(u32)) {
+                    const req_id = self.split_time_id;
+                    self.split_time_id +%= 1;
+                    if (self.split_time_id == 0) self.split_time_id = 1;
+                    self.uid += 1;
+                    self.split_time_uid = self.uid;
+                    self.split_time_outstanding = req_id;
+                    self.split_time_due = now +| 30_000_000;
+                    var raw: [16]u8 = @splat(0);
+                    raw[0] = 1;
+                    std.mem.writeInt(u32, raw[4..8], req_id, .little);
+                    std.mem.writeInt(u64, raw[8..16], self.split_generation, .little);
+                    var custom: [32]u8 = undefined;
+                    var writer = wire.Writer{ .out = &custom };
+                    try writer.uint(1, 0x4e54_5151);
+                    try writer.data(2, &raw);
+                    var payload: [64]u8 = undefined;
+                    return self.encodeFrame(3, try wire.request(&payload, 388, self.uid, writer.slice()));
+                }
+            }
             return &.{};
         }
         if (self.phase == .failed) return error.Rejected;
@@ -320,17 +681,33 @@ pub const Client = struct {
                 self.bluetooth_status = 0xffffffff;
                 self.afterBluetooth(now);
                 if (self.phase == .done) return &.{};
+            } else if (self.phase == .scan_start or self.phase == .scan_wait or self.phase == .scan_num or self.phase == .scan_record) {
+                self.scan_phase = .failed;
+                self.advance(.done, now);
+                return &.{};
             } else {
                 self.phase = .failed;
                 return error.Timeout;
             }
         }
+        if (self.phase == .scan_wait) return &.{};
         if (self.phase == .link and self.connected) {
-            self.advance(.lease, now);
-            self.deadline = now + 45_000_000;
-            self.dhcp_client = .{ .mac = self.mac_address, .xid = @as(u32, @truncate(now)) ^ 0x4e49484f };
-            if (self.ipv6_enabled) self.ipv6_client = ipv6.Client.init(self.mac_address, now);
+            if (self.isHostedSplit()) {
+                if (self.split_ip != 0) {
+                    self.advance(.done, now);
+                } else {
+                    self.advance(.split_address, now);
+                    self.deadline = now + 30_000_000;
+                    self.split_next_poll = now;
+                }
+            } else {
+                self.advance(.lease, now);
+                self.deadline = now + 45_000_000;
+                self.dhcp_client = .{ .mac = self.mac_address, .xid = @as(u32, @truncate(now)) ^ 0x4e49484f };
+                if (self.ipv6_enabled) self.ipv6_client = ipv6.Client.init(self.mac_address, now);
+            }
         }
+        if (self.phase == .split_address and now < self.split_next_poll) return &.{};
         if (self.transmitted) return &.{};
         if (self.output_len != 0) return self.output[0..self.output_len];
         if (self.phase == .handshake) {
@@ -378,9 +755,23 @@ pub const Client = struct {
                 break :blk 278;
             },
             .storage => blk: {
-                try body.uint(1, 1);
+                const use_flash = self.join == .auto_saved or self.join == .forget or self.join == .persist_network;
+                try body.uint(1, if (use_flash) 0 else 1);
                 break :blk 313;
-            }, // WIFI_STORAGE_RAM
+            },
+            .restore => 291,
+            .get_config => blk: {
+                try body.uint(1, 0);
+                break :blk 285;
+            },
+            .scan_start => blk: {
+                try body.uint(2, 0);
+                try body.uint(3, 0);
+                break :blk 286;
+            },
+            .scan_num => 288,
+            .scan_record => 351,
+            .split_address => 353,
             .mode => blk: {
                 try body.uint(1, 1);
                 break :blk 260;
@@ -395,7 +786,10 @@ pub const Client = struct {
                 break :blk 257;
             },
             .config => blk: {
-                const network = self.join.network;
+                const network = switch (self.join) {
+                    .network, .persist_network => |n| n,
+                    else => return error.InvalidArgument,
+                };
                 if (network.ssid.len == 0 or network.ssid.len > 32 or network.password.len > 63) return error.InvalidArgument;
                 var sta_buffer: [192]u8 = undefined;
                 var sta = wire.Writer{ .out = &sta_buffer };
@@ -450,8 +844,14 @@ pub const Client = struct {
     pub noinline fn sent(self: *Client, now: u64) linksection(timeSection()) void {
         @memset(self.output[0..self.output_len], 0);
         self.output_len = 0;
-        if (self.phase == .handshake) self.advance(.version, now) else if (self.phase == .lease or (self.phase == .done and self.keep_serving)) {
+        if (self.phase == .handshake) {
+            self.advance(.version, now);
+        } else if (self.phase == .done and self.split_time_uid != 0) {
+            // Waiting for CustomRpc ack (644) / result event (788).
+        } else if (self.phase == .lease or (self.phase == .done and self.keep_serving and (self.dhcp_client != null or self.ipv6_client != null))) {
             if (self.tx_ipv6) self.ipv6_client.?.sent(now) else self.dhcp_client.?.sent(now);
+        } else if (self.phase == .split_address) {
+            self.transmitted = true;
         } else {
             self.transmitted = true;
             self.deadline = now + 5_000_000;
