@@ -94,7 +94,8 @@ class DeviceReader(unittest.TestCase):
         bad=c.create_string_buffer(bytes(broken));self.assertFalse(self.vm.xy_tab5_init(bad,len(broken)))
     def test_home_touch_chapter_page_and_settings(self):
         home=self.render()
-        self.vm.xy_tab5_touch(200,340);self.assertEqual(self.state(1),1)
+        self.vm.xy_tab5_touch(200,360);self.assertEqual(self.state(0),12)
+        self.render();self.vm.xy_tab5_touch(900,340);self.assertEqual(self.state(1),1)
         self.assertNotEqual(home,self.render())
         self.assertEqual(self.state(0),3)
         end=self.state(4)
@@ -120,7 +121,8 @@ class DeviceReader(unittest.TestCase):
     def test_portrait_home_reader_settings_and_contents_touch(self):
         self.vm.xy_tab5_set_portrait(True)
         home=self.render()
-        self.vm.xy_tab5_touch(100,170+2*156+20)
+        self.vm.xy_tab5_touch(100,170+180+20);self.assertEqual(self.state(0),12)
+        self.render();self.vm.xy_tab5_touch(100,880)
         self.assertEqual((self.state(0),self.state(1)),(3,1))
         self.assertNotEqual(home,self.render())
         end=self.state(4)
@@ -299,8 +301,10 @@ class DeviceReader(unittest.TestCase):
         self.assertEqual(self.state(0), 2) # chapters
         self.key(27); self.render() # Esc returns to home
         self.assertEqual(self.state(0), 1)
-        # Touch opens directly to reading as well
-        self.vm.xy_tab5_touch(200, 340); self.render()
+        # Touch opens files then book directly to reading as well
+        self.vm.xy_tab5_touch(200, 360); self.render()
+        self.assertEqual(self.state(0), 12) # files
+        self.vm.xy_tab5_touch(900, 340); self.render()
         self.assertEqual(self.state(0), 3) # reading
         # Touch table of contents button (x=880, y=680)
         self.vm.xy_tab5_touch(880, 680); self.render()

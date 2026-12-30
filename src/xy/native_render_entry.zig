@@ -253,16 +253,13 @@ test "portrait home paints the same cards that touch navigation selects" {
     const index = @as(usize, y) * 1440 + @as(usize, x) * 2;
     try std.testing.expectEqual(@as(u16, 0xffff), std.mem.readInt(u16, pixels[index..][0..2], .little));
     nav.touchPortraitHome(x, y);
+    try std.testing.expectEqual(navmod.Screen.files, nav.screen);
+    try std.testing.expectError(error.UnsupportedOrientation, reading.renderPortraitHome(instance, &request));
+    nav.touchPortrait(N.files_books_portrait_x + 5, N.files_books_portrait_y + 5, &config);
     try std.testing.expectEqual(navmod.Screen.reading, nav.screen);
     try std.testing.expectEqual(@as(u8, 0), nav.book);
-    try std.testing.expectError(error.UnsupportedOrientation, reading.renderPortraitHome(instance, &request));
     nav.home();
     try reading.renderPortraitHome(instance, &request);
-    const ssh_y = N.portrait_ssh_top + 5;
-    const ssh_index = @as(usize, ssh_y) * 1440 + @as(usize, x) * 2;
-    try std.testing.expectEqual(@as(u16, 0xffff), std.mem.readInt(u16, pixels[ssh_index..][0..2], .little));
-    nav.touchPortraitHome(x, ssh_y);
-    try std.testing.expectEqual(navmod.Screen.ssh, nav.screen);
     try std.testing.expectEqualSlices(u8, &(@as([16]u8, @splat(0xa5))), pixels[pixels.len - 16 ..]);
 }
 
@@ -325,6 +322,34 @@ test "portrait card scene renders synthetic data and returns on touch" {
     private_view.text_length = 1;
     try std.testing.expectError(error.Range, reading.renderPortrait(instance, &private_request, pack));
     try std.testing.expectError(error.Range, reading.render(instance, &private_request, pack));
+    nav.screen = .files;
+    nav.file_list_state = .ready;
+    nav.file_count = 2;
+    @memcpy(nav.files[0].name[0..8], "note.txt");
+    nav.files[0].name_len = 8;
+    @memcpy(nav.files[1].name[0..10], "メモ.txt");
+    nav.files[1].name_len = 10;
+    @memcpy(nav.doc_name[0..8], "note.txt");
+    nav.doc_name_len = 8;
+    nav.doc_dirty = true;
+    try reading.renderPortrait(instance, &request, pack);
+    try reading.render(instance, &request, pack);
+    nav.file_input_active = true;
+    @memcpy(nav.file_input[0..8], "note.txt");
+    nav.file_input_len = 8;
+    var files_kb_req = request;
+    files_kb_req.keyboard = 1;
+    try reading.renderPortrait(instance, &files_kb_req, pack);
+    try reading.render(instance, &files_kb_req, pack);
+    nav.home();
+    nav.wifi_status = .connected;
+    nav.wifi_ip = 0xc0a80122;
+    nav.file_input_active = false;
+    const preview_body = "一行目の日本語テキスト\n二行目のメモ";
+    var home_req = request;
+    home_req.text = preview_body.ptr;
+    home_req.text_length = preview_body.len;
+    try reading.render(instance, &home_req, pack);
     try std.testing.expectEqualSlices(u8, &(@as([16]u8, @splat(0xa5))), pixels[pixels.len - 16 ..]);
 }
 

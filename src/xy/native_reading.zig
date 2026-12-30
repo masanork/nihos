@@ -342,14 +342,154 @@ fn wifiScreen(instance: *Session, target: anytype, nav: anytype, view: ?*const p
     }
 }
 
+inline fn filesScreen(instance: *Session, target: anytype, nav: anytype, doc_bytes: usize, ruby_count: usize, x: i32) !void {
+    const N = @import("navigation.zig").State;
+    const portrait = target.width == 720;
+    const width: i32 = @intCast(target.width);
+    try label(instance, target, x, 28, "ファイル", 32, 0x2147);
+
+    var cur_buf: [96]u8 = undefined;
+    const cur_name = if (nav.doc_name_len > 0) nav.docNameSlice() else "*scratch*";
+    const cur_line = try std.fmt.bufPrint(&cur_buf, "現在: {s}{s} ({d} B){s}", .{
+        cur_name,
+        if (nav.doc_dirty) " *" else "",
+        doc_bytes,
+        if (ruby_count > 0) " [ruby]" else "",
+    });
+    try label(instance, target, x, 74, cur_line, 22, 0x2147);
+
+    var notice_buf: [96]u8 = undefined;
+    var notice_color: u16 = 0x528a;
+    const notice_line: []const u8 = if (nav.file_delete_confirm and nav.file_selected < nav.file_count) blk: {
+        notice_color = 0xb104;
+        break :blk try std.fmt.bufPrint(&notice_buf, "もう一度 D / タップで削除: {s}  (Escで取消)", .{nav.files[nav.file_selected].slice()});
+    } else switch (nav.file_notice) {
+        .saved => "保存しました",
+        .loaded => "開きました",
+        .deleted => "削除しました",
+        .created => "新規文書を作成しました",
+        .unavailable => blk: {
+            notice_color = 0xb104;
+            break :blk "ストレージが利用できません";
+        },
+        .full => blk: {
+            notice_color = 0xb104;
+            break :blk "保存領域または件数上限 (16件) に達しました";
+        },
+        .not_found => blk: {
+            notice_color = 0xb104;
+            break :blk "ファイルが見つかりません";
+        },
+        .invalid_name => blk: {
+            notice_color = 0xb104;
+            break :blk "ファイル名が不正です";
+        },
+        .busy => blk: {
+            notice_color = 0xb104;
+            break :blk "ストレージ処理中です。再試行してください";
+        },
+        .failed => blk: {
+            notice_color = 0xb104;
+            break :blk "ストレージ操作に失敗しました";
+        },
+        .none => if (nav.file_list_state == .unavailable) blk: {
+            notice_color = 0xb104;
+            break :blk "ストレージが利用できません";
+        } else if (nav.file_list_state == .failed) blk: {
+            notice_color = 0xb104;
+            break :blk "一覧取得に失敗しました (Rで再試行)";
+        } else try std.fmt.bufPrint(&notice_buf, "{d}/16 保存文書  (R: 更新)", .{nav.file_count}),
+    };
+    try label(instance, target, x, 110, notice_line, 20, notice_color);
+
+    if (nav.file_input_active) {
+        try label(instance, target, x, 158, "保存するファイル名 (47バイト以内):", 22, 0x2147);
+        _ = target.fillRect(x, 198, @intCast(width - x * 2), 54, 0xffff);
+        var input_buf: [56]u8 = undefined;
+        const input_line = try std.fmt.bufPrint(&input_buf, "{s}_", .{nav.fileInputSlice()});
+        try label(instance, target, x + 12, 212, input_line, 24, 0x2147);
+        try label(instance, target, x, 266, "Enter: 保存  Esc: 取消", 20, 0x528a);
+        if (nav.file_input_invalid) {
+            try label(instance, target, x, 300, "不正な名前です (/ \\ 不可、1〜47バイト)", 20, 0xb104);
+        }
+        return;
+    }
+
+    const actions = if (portrait)
+        [_][]const u8{ "O:開く", "S:保存", "A:別名", "N:新規", "D:削除" }
+    else
+        [_][]const u8{ "O: 開く", "S: 保存", "A: 別名保存", "N: 新規", "D: 削除" };
+    const slot_w = @divTrunc(width, 5);
+    const delete_enabled = nav.file_selected < nav.file_count;
+    for (actions, 0..) |act, i| {
+        const bx = @as(i32, @intCast(i)) * slot_w + 6;
+        const bw: u32 = @intCast(slot_w - 12);
+        const del_warn = (i == 4 and nav.file_delete_confirm and delete_enabled);
+        const fg: u16 = if (del_warn) 0xffff else if (i == 4 and !delete_enabled) 0x8410 else 0x2147;
+        _ = target.fillRect(bx, 158, bw, 52, if (del_warn) 0xb104 else 0xffff);
+        try label(instance, target, bx + 10, 173, act, if (portrait) 18 else 22, fg);
+    }
+
+    const book_labels = [_][]const u8{ "1  xyを使ってみる", "2  草枕 / 夏目漱石", "3  SICP / Scheme", "4  小さなOSを育てる" };
+    const open_name = nav.docNameSlice();
+    if (portrait) {
+        try label(instance, target, 36, 226, "保存文書 (SD)", 20, 0x528a);
+        if (nav.file_count == 0) {
+            try label(instance, target, 36, 268, if (nav.file_list_state == .unavailable) "SDカード準備中、または未接続です" else "保存された文書はありません (A で別名保存)", 20, 0x528a);
+        } else {
+            for (nav.files[0..nav.file_count], 0..) |entry, i| {
+                const selected = nav.file_selected == i;
+                const is_open = open_name.len > 0 and std.mem.eql(u8, open_name, entry.slice());
+                const rx: i32 = if (i < 8) 36 else 368;
+                const ry: i32 = 260 + @as(i32, @intCast(i % 8)) * 56;
+                _ = target.fillRect(rx, ry, 316, 50, if (selected) 0x2147 else 0xffff);
+                var row_buf: [64]u8 = undefined;
+                const row = try std.fmt.bufPrint(&row_buf, "{s}{s}", .{ entry.slice(), if (is_open) " [開]" else "" });
+                try label(instance, target, rx + 10, ry + 14, row, 20, if (selected) 0xffff else 0x2147);
+            }
+        }
+        try label(instance, target, 36, 736, "内蔵の本 (読取専用)", 20, 0x528a);
+        for (book_labels, 0..) |title, b| {
+            const selected = nav.file_selected == nav.file_count + b;
+            const by: i32 = @intCast(N.files_books_portrait_y + @as(u32, @intCast(b)) * N.files_books_portrait_pitch);
+            _ = target.fillRect(@intCast(N.files_books_portrait_x), by, N.files_books_portrait_width, N.files_books_portrait_height, if (selected) 0x2147 else 0xffff);
+            try label(instance, target, @intCast(N.files_books_portrait_x + 18), by + 26, title, 24, if (selected) 0xffff else 0x2147);
+        }
+    } else {
+        try label(instance, target, 48, 226, "保存文書 (SD)", 20, 0x528a);
+        if (nav.file_count == 0) {
+            try label(instance, target, 48, 268, if (nav.file_list_state == .unavailable) "SDカード準備中、または未接続です" else "保存された文書はありません (A で別名保存)", 20, 0x528a);
+        } else {
+            for (nav.files[0..nav.file_count], 0..) |entry, i| {
+                const selected = nav.file_selected == i;
+                const is_open = open_name.len > 0 and std.mem.eql(u8, open_name, entry.slice());
+                const rx: i32 = if (i < 8) 48 else 424;
+                const ry: i32 = 258 + @as(i32, @intCast(i % 8)) * 44;
+                _ = target.fillRect(rx, ry, 364, 40, if (selected) 0x2147 else 0xffff);
+                var row_buf: [64]u8 = undefined;
+                const row = try std.fmt.bufPrint(&row_buf, "{s}{s}", .{ entry.slice(), if (is_open) " [開]" else "" });
+                try label(instance, target, rx + 10, ry + 9, row, 20, if (selected) 0xffff else 0x2147);
+            }
+        }
+        try label(instance, target, @intCast(N.files_books_landscape_x), 226, "内蔵の本 (読取専用)", 20, 0x528a);
+        for (book_labels, 0..) |title, b| {
+            const selected = nav.file_selected == nav.file_count + b;
+            const by: i32 = @intCast(N.files_books_landscape_y + @as(u32, @intCast(b)) * N.files_books_landscape_pitch);
+            _ = target.fillRect(@intCast(N.files_books_landscape_x), by, N.files_books_landscape_width, N.files_books_landscape_height, if (selected) 0x2147 else 0xffff);
+            try label(instance, target, @intCast(N.files_books_landscape_x + 16), by + 18, title, 22, if (selected) 0xffff else 0x2147);
+        }
+    }
+}
+
 /// Portrait navigation renders into the panel's native surface.
-pub fn renderPortrait(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
+pub inline fn renderPortrait(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
     const nav = request.navigation orelse return error.Range;
     if (nav.screen == .home) return renderPortraitHome(instance, request);
     const target = adapter.surface.Surface.init(request.frame[0..request.frame_length], 720, 1280, 1440) orelse return error.Geometry;
     nav.chapter_count = try pack.counts();
     _ = target.fillRect(0, 0, 720, 1280, 0xf7bd);
     switch (nav.screen) {
+        .files => try filesScreen(instance, target, nav, request.text_length, request.ruby_count, 36),
         .wifi => try wifiScreen(instance, target, nav, request.private_input, 36),
         .ssh => {
             if (request.private_input) |view| try privateSetup(instance, target, view, 36) else try sshStatus(instance, target, nav, 36);
@@ -359,7 +499,7 @@ pub fn renderPortrait(instance: *Session, request: *const protocol.Request, pack
             return @import("learning_view.zig").renderPortrait(instance, request, lessons, nav.screen == .examples);
         },
         .settings => {
-            try label(instance, target, 36, 40, "自分に合った読み心地に", 32, 0x2147);
+            try label(instance, target, 36, 40, "設定", 32, 0x2147);
             try label(instance, target, 80, 105, "認証情報 / g", 24, 0x2147);
             var number: [64]u8 = undefined;
             const line = try std.fmt.bufPrint(&number, "-          {d} px          +", .{request.config.style.body_px});
@@ -464,7 +604,7 @@ pub fn renderPortrait(instance: *Session, request: *const protocol.Request, pack
         try label(instance, target, 128, 1232, "前の一覧", 20, 0xffff);
         try label(instance, target, 368, 1232, "次の一覧", 20, 0xffff);
     } else try label(instance, target, 8, 1232, "Home", 20, 0xffff);
-    if ((nav.screen == .ssh or nav.screen == .wifi) and request.private_input != null) try instance.renderKeyboard(request, target);
+    if (((nav.screen == .ssh or nav.screen == .wifi) and request.private_input != null) or (nav.screen == .files and nav.file_input_active)) try instance.renderKeyboard(request, target);
 }
 
 /// Portrait Home uses the panel's physical coordinates and shared card geometry.
@@ -479,19 +619,21 @@ pub fn renderPortraitHome(instance: *Session, request: *const protocol.Request) 
     try label(instance, target, 155, 54, "読む。書く。試す。", 28, 0x2147);
     try label(instance, target, 36, 112, "本を選んで、考えを広げる。", 24, 0x528a);
     try homeStatus(instance, target, nav, 36, 142, false);
-    const titles = [_][]const u8{ "n  文書を書く・再開", "1  xyを使ってみる", "2  草枕", "3  SICP", "4  小さなOSを育てる", "s  表示設定" };
+    const doc_hint = if (nav.doc_name_len > 0) nav.docNameSlice() else "*scratch*";
+    const titles = [_][]const u8{ "n  文書を書く・再開", "f  ファイルを開く", "s  設定" };
+    const hints = [_][]const u8{ doc_hint, "保存文書・内蔵の本（草枕 / SICP ほか）", "表示・Wi-Fi・認証情報" };
     for (titles, 0..) |title, i| {
         const y: u32 = N.portrait_home_top + @as(u32, @intCast(i)) * N.portrait_home_pitch;
-        _ = target.fillRect(@intCast(N.portrait_home_x), @intCast(y), N.portrait_home_width, N.portrait_home_card_height, if (nav.home_selection == i) 0x2147 else 0xffff);
-        try label(instance, target, @intCast(N.portrait_home_x + 24), @intCast(y + 49), title, 28, if (nav.home_selection == i) 0xffff else 0x2147);
+        const selected = nav.home_selection == i;
+        _ = target.fillRect(@intCast(N.portrait_home_x), @intCast(y), N.portrait_home_width, N.portrait_home_card_height, if (selected) 0x2147 else 0xffff);
+        try label(instance, target, @intCast(N.portrait_home_x + 28), @intCast(y + 40), title, 32, if (selected) 0xffff else 0x2147);
+        try label(instance, target, @intCast(N.portrait_home_x + 28), @intCast(y + 92), hints[i], 20, if (selected) 0xdf1a else 0x528a);
     }
-    _ = target.fillRect(@intCast(N.portrait_home_x), N.portrait_ssh_top, N.portrait_home_width, N.portrait_ssh_height, if (nav.home_selection == 6) 0x2147 else 0xffff);
-    try label(instance, target, @intCast(N.portrait_home_x + 24), N.portrait_ssh_top + 25, "t  SSH / 準備中", 28, if (nav.home_selection == 6) 0xffff else 0x2147);
     _ = target.fillRect(0, 1208, 720, 72, 0x2147);
     try label(instance, target, 36, 1230, "タッチで選択 / 矢印・Enter", 24, 0xffff);
 }
 
-pub fn render(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
+pub inline fn render(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
     const nav = request.navigation orelse return error.Range;
     const physical = adapter.surface.Surface.init(request.frame[0..request.frame_length], 720, 1280, 1440) orelse return error.Geometry;
     const target = rotated.Rotated.init(physical);
@@ -500,6 +642,11 @@ pub fn render(instance: *Session, request: *const protocol.Request, pack: catalo
     const config = request.config.*;
     _ = target.fillRect(0, 0, 1280, 720, 0xf7bd);
     switch (nav.screen) {
+        .files => {
+            try filesScreen(instance, target, nav, request.text_length, request.ruby_count, 48);
+            try footer(instance, target, false, false);
+            if (nav.file_input_active) try instance.renderKeyboard(request, target);
+        },
         .wifi => {
             try wifiScreen(instance, target, nav, request.private_input, 48);
             try footer(instance, target, false, false);
@@ -515,21 +662,112 @@ pub fn render(instance: *Session, request: *const protocol.Request, pack: catalo
             try @import("learning_view.zig").render(instance, request, l, nav.screen == .examples, false);
         },
         .home => {
+            const N = @import("navigation.zig").State;
+            const docmod = @import("document.zig");
             try label(instance, target, 48, 36, "xy", 48, 0x2147);
             try label(instance, target, 180, 54, "読む。書く。試す。", 32, 0x2147);
             try homeStatus(instance, target, nav, 760, 44, true);
-            try label(instance, target, 48, 114, "本を選んで、考えを広げる。", 24, 0x528a);
-            const titles = [_][]const u8{ "n  文書を書く・再開", "1  xyを使ってみる", "2  草枕", "3  SICP", "4  小さなOSを育てる", "s  表示設定" };
+            try label(instance, target, 48, 114, "本は「ファイルを開く」から読めます。", 22, 0x528a);
+            const doc_hint = if (nav.doc_name_len > 0) nav.docNameSlice() else "*scratch*";
+            const titles = [_][]const u8{ "n  文書を書く・再開", "f  ファイルを開く", "s  設定" };
+            const hints = [_][]const u8{ doc_hint, "保存文書・内蔵の本", "表示・Wi-Fi・認証情報" };
             for (titles, 0..) |title, i| {
-                const x: i32 = if (i % 2 == 0) 48 else 664;
-                const y: i32 = 170 + @as(i32, @intCast(i / 2)) * 130;
-                _ = target.fillRect(x, y, 568, 106, if (nav.home_selection == i) 0x2147 else 0xffff);
-                try label(instance, target, x + 24, y + 34, title, 28, if (nav.home_selection == i) 0xffff else 0x2147);
+                const y: i32 = @intCast(N.landscape_home_top + @as(u32, @intCast(i)) * N.landscape_home_pitch);
+                const selected = nav.home_selection == i;
+                _ = target.fillRect(@intCast(N.landscape_home_x), y, N.landscape_home_width, N.landscape_home_card_height, if (selected) 0x2147 else 0xffff);
+                try label(instance, target, @intCast(N.landscape_home_x + 28), y + 32, title, 30, if (selected) 0xffff else 0x2147);
+                try label(instance, target, @intCast(N.landscape_home_x + 28), y + 84, hints[i], 20, if (selected) 0xdf1a else 0x528a);
             }
-            const N = @import("navigation.zig").State;
-            _ = target.fillRect(N.landscape_ssh_x, N.landscape_ssh_y, N.landscape_ssh_width, N.landscape_ssh_height, if (nav.home_selection == 6) 0x2147 else 0xffff);
-            try label(instance, target, N.landscape_ssh_x + 24, N.landscape_ssh_y + 20, "t  SSH / 準備中", 24, if (nav.home_selection == 6) 0xffff else 0x2147);
-            try label(instance, target, 48, 596, "本はオフラインで読めます。", 24, 0x528a);
+
+            // Right column card 0: live document preview (tap opens editor).
+            const rx: i32 = @intCast(N.landscape_home_right_x);
+            const rw: u32 = N.landscape_home_right_width;
+            _ = target.fillRect(rx, @intCast(N.landscape_home_doc_y), rw, N.landscape_home_doc_height, 0xffff);
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_doc_y + 16), "現在の文書", 18, 0x528a);
+            var doc_title_buf: [96]u8 = undefined;
+            const doc_title = try std.fmt.bufPrint(&doc_title_buf, "{s}{s}  ({d} B){s}", .{
+                doc_hint,
+                if (nav.doc_dirty) " *" else "",
+                request.text_length,
+                if (request.ruby_count > 0) " [ruby]" else "",
+            });
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_doc_y + 40), doc_title, 24, 0x2147);
+            _ = target.fillRect(rx + 24, @intCast(N.landscape_home_doc_y + 76), rw - 48, 2, 0xdf1a);
+            if (request.text_length == 0) {
+                try label(instance, target, rx + 24, @intCast(N.landscape_home_doc_y + 92), "まだ本文はありません。タップして書き始められます。", 20, 0x528a);
+            } else {
+                const body = request.text[0..request.text_length];
+                var pos: usize = 0;
+                var line_idx: usize = 0;
+                while (pos < body.len and line_idx < 4) : (line_idx += 1) {
+                    const start = pos;
+                    var clusters: usize = 0;
+                    while (pos < body.len and body[pos] != '\n' and clusters < 22) : (clusters += 1) {
+                        const next = docmod.nextClusterEnd(body, pos) catch break;
+                        if (next <= pos) break;
+                        pos = next;
+                    }
+                    const line_slice = body[start..pos];
+                    if (line_slice.len > 0) {
+                        try label(instance, target, rx + 24, @intCast(N.landscape_home_doc_y + 90 + @as(u32, @intCast(line_idx)) * 30), line_slice, 20, 0x2147);
+                    }
+                    if (pos < body.len and body[pos] == '\n') {
+                        pos += 1;
+                    } else {
+                        while (pos < body.len and body[pos] != '\n') : (pos += 1) {}
+                        if (pos < body.len and body[pos] == '\n') pos += 1;
+                    }
+                }
+            }
+
+            // Right column card 1: resume reading (tap opens reader).
+            _ = target.fillRect(rx, @intCast(N.landscape_home_read_y), rw, N.landscape_home_read_height, 0xffff);
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_read_y + 14), "読書を再開  /  r", 18, 0x528a);
+            const book_label = if (nav.book < book_titles.len) book_titles[nav.book] else book_titles[0];
+            const chapter_title = if (nav.book < 4 and nav.chapter < nav.chapter_count[nav.book])
+                if (pack.chapter(nav.book, nav.chapter)) |ch| ch.title else |_| ""
+            else
+                "";
+            var read_buf: [128]u8 = undefined;
+            const read_line = if (nav.text_length > 0 and chapter_title.len > 0) blk: {
+                const pct = @as(u64, nav.offset) * 100 / nav.text_length;
+                break :blk try std.fmt.bufPrint(&read_buf, "{s} / {s} ({d}%)", .{ book_label, chapter_title, pct });
+            } else if (nav.text_length > 0) blk: {
+                const pct = @as(u64, nav.offset) * 100 / nav.text_length;
+                break :blk try std.fmt.bufPrint(&read_buf, "{s} ({d}%)", .{ book_label, pct });
+            } else if (chapter_title.len > 0)
+                try std.fmt.bufPrint(&read_buf, "{s} / {s}", .{ book_label, chapter_title })
+            else
+                book_label;
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_read_y + 44), read_line, 22, 0x2147);
+
+            // Right column card 2: network and display status (tap opens Wi-Fi or Settings).
+            _ = target.fillRect(rx, @intCast(N.landscape_home_status_y), rw, N.landscape_home_status_height, 0xffff);
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_status_y + 14), "ネットワーク・表示", 18, 0x528a);
+            var net_buf: [40]u8 = undefined;
+            const net_line: []const u8 = if (nav.wifi_ip != 0)
+                try std.fmt.bufPrint(&net_buf, "{d}.{d}.{d}.{d}", .{
+                    nav.wifi_ip >> 24,
+                    (nav.wifi_ip >> 16) & 255,
+                    (nav.wifi_ip >> 8) & 255,
+                    nav.wifi_ip & 255,
+                })
+            else switch (nav.wifi_status) {
+                .connected => "Wi-Fi 接続中",
+                .connecting => "Wi-Fi 接続試行中",
+                .failed => "Wi-Fi エラー",
+                .disconnected => "Wi-Fi 未接続",
+                .unavailable => "Wi-Fi 利用不可",
+            };
+            var status_buf: [112]u8 = undefined;
+            const status_line = try std.fmt.bufPrint(&status_buf, "{s}  |  {d}px {s} {s}", .{
+                net_line,
+                config.style.body_px,
+                if (config.style.style_id == 0) "明朝" else "ゴシック",
+                if (config.style.axis == 0) "横書き" else "縦書き",
+            });
+            try label(instance, target, rx + 24, @intCast(N.landscape_home_status_y + 44), status_line, 22, 0x2147);
+
             try footer(instance, target, false, false);
         },
         .chapters => {
@@ -546,7 +784,7 @@ pub fn render(instance: *Session, request: *const protocol.Request, pack: catalo
             try footer(instance, target, false, false);
         },
         .settings => {
-            try label(instance, target, 48, 40, "自分に合った読み心地に", 36, 0x2147);
+            try label(instance, target, 48, 40, "設定", 36, 0x2147);
             try label(instance, target, 160, 105, "認証情報 / g", 24, 0x2147);
             var number: [64]u8 = undefined;
             const line = try std.fmt.bufPrint(&number, "-          {d} px          +", .{config.style.body_px});

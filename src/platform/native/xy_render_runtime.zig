@@ -30,6 +30,8 @@ const label_3 linksection(console.scratch.scheme.data_section) = "xy / *help*".*
 const label_4 linksection(console.scratch.scheme.data_section) = "xy / *scratch* [RAM]".*;
 const label_5 linksection(console.scratch.scheme.data_section) = "xy / system [read-only]".*;
 const label_6 linksection(console.scratch.scheme.data_section) = "SSH / ".*;
+const label_7 linksection(console.scratch.scheme.data_section) = "xy / ".*;
+const label_8 linksection(console.scratch.scheme.data_section) = "xy / [saved]".*;
 pub noinline fn draw(model: *console.scratch.Model, frame: []u8) linksection(section) bool {
     if (frame.len != frame_bytes) return false;
     if (lease == null) {
@@ -54,12 +56,44 @@ pub noinline fn draw(model: *console.scratch.Model, frame: []u8) linksection(sec
     var status: [384]u8 = @splat(0);
     var length: usize = 0;
     const terminal_mode = experimental_tcp and model.terminal != null;
-    const prefix = if (terminal_mode) &label_6 else if (model.mode == .system) &label_5 else if (model.mode == .help) &label_3 else if (model.mode == .command) &label_0 else if (model.status == .scheme_error) &label_1 else if (model.status == .scheme_result) &label_2 else &label_4;
-    @memcpy(status[0..prefix.len], prefix);
-    length = prefix.len;
-    const reply = if (terminal_mode) model.statusText() else if (model.mode == .system) "" else if (model.mode == .command) model.command[0..model.command_length] else if (model.status == .scheme_error or model.status == .scheme_result) model.reply[0..model.reply_length] else model.statusText();
-    @memcpy(status[length..][0..reply.len], reply);
-    length += reply.len;
+    const named_doc = !terminal_mode and model.mode == .edit and model.status != .scheme_error and model.status != .scheme_result and model.nav.doc_name_len > 0;
+    if (named_doc) {
+        const doc_name = model.nav.docNameSlice();
+        var ascii = true;
+        for (doc_name) |b| if (b < 32 or b >= 127) {
+            ascii = false;
+            break;
+        };
+        if (ascii) {
+            @memcpy(status[0..label_7.len], &label_7);
+            length = label_7.len;
+            @memcpy(status[length..][0..doc_name.len], doc_name);
+            length += doc_name.len;
+        } else {
+            @memcpy(status[0..label_8.len], &label_8);
+            length = label_8.len;
+        }
+        if (model.nav.doc_dirty) {
+            @memcpy(status[length..][0..2], " *");
+            length += 2;
+        }
+        const extra = model.statusText();
+        if (extra.len > 0) {
+            const avail = status.len - length - 1;
+            const copy_len = @min(extra.len, avail);
+            status[length] = ' ';
+            length += 1;
+            @memcpy(status[length..][0..copy_len], extra[0..copy_len]);
+            length += copy_len;
+        }
+    } else {
+        const prefix = if (terminal_mode) &label_6 else if (model.mode == .system) &label_5 else if (model.mode == .help) &label_3 else if (model.mode == .command) &label_0 else if (model.status == .scheme_error) &label_1 else if (model.status == .scheme_result) &label_2 else &label_4;
+        @memcpy(status[0..prefix.len], prefix);
+        length = prefix.len;
+        const reply = if (terminal_mode) model.statusText() else if (model.mode == .system) "" else if (model.mode == .command) model.command[0..model.command_length] else if (model.status == .scheme_error or model.status == .scheme_result) model.reply[0..model.reply_length] else model.statusText();
+        @memcpy(status[length..][0..reply.len], reply);
+        length += reply.len;
+    }
     var text: []const u8 = if (model.mode == .help) &console.scratch.help_text else if (model.mode == .system) model.snapshot.slice() else model.doc.slice();
     if (model.mode == .system) {
         var row: usize = 0;
