@@ -342,14 +342,120 @@ fn wifiScreen(instance: *Session, target: anytype, nav: anytype, view: ?*const p
     }
 }
 
+inline fn filesScreen(instance: *Session, target: anytype, nav: anytype, doc_bytes: usize, ruby_count: usize, x: i32) !void {
+    const portrait = target.width == 720;
+    const width: i32 = @intCast(target.width);
+    try label(instance, target, x, 32, "ファイル", 32, 0x2147);
+
+    var cur_buf: [96]u8 = undefined;
+    const cur_name = if (nav.doc_name_len > 0) nav.docNameSlice() else "*scratch*";
+    const cur_line = try std.fmt.bufPrint(&cur_buf, "現在: {s}{s} ({d} B){s}", .{
+        cur_name,
+        if (nav.doc_dirty) " *" else "",
+        doc_bytes,
+        if (ruby_count > 0) " [ruby]" else "",
+    });
+    try label(instance, target, x, 80, cur_line, 22, 0x2147);
+
+    var notice_buf: [96]u8 = undefined;
+    var notice_color: u16 = 0x528a;
+    const notice_line: []const u8 = if (nav.file_delete_confirm and nav.file_selected < nav.file_count) blk: {
+        notice_color = 0xb104;
+        break :blk try std.fmt.bufPrint(&notice_buf, "もう一度 D / タップで削除: {s}  (Escで取消)", .{nav.files[nav.file_selected].slice()});
+    } else switch (nav.file_notice) {
+        .saved => "保存しました",
+        .loaded => "開きました",
+        .deleted => "削除しました",
+        .created => "新規文書を作成しました",
+        .unavailable => blk: {
+            notice_color = 0xb104;
+            break :blk "ストレージが利用できません";
+        },
+        .full => blk: {
+            notice_color = 0xb104;
+            break :blk "保存領域または件数上限 (16件) に達しました";
+        },
+        .not_found => blk: {
+            notice_color = 0xb104;
+            break :blk "ファイルが見つかりません";
+        },
+        .invalid_name => blk: {
+            notice_color = 0xb104;
+            break :blk "ファイル名が不正です";
+        },
+        .busy => blk: {
+            notice_color = 0xb104;
+            break :blk "ストレージ処理中です。再試行してください";
+        },
+        .failed => blk: {
+            notice_color = 0xb104;
+            break :blk "ストレージ操作に失敗しました";
+        },
+        .none => if (nav.file_list_state == .unavailable) blk: {
+            notice_color = 0xb104;
+            break :blk "ストレージが利用できません";
+        } else if (nav.file_list_state == .failed) blk: {
+            notice_color = 0xb104;
+            break :blk "一覧取得に失敗しました (Rで再試行)";
+        } else try std.fmt.bufPrint(&notice_buf, "{d}/16 ファイル  (R: 更新)", .{nav.file_count}),
+    };
+    try label(instance, target, x, 116, notice_line, 20, notice_color);
+
+    if (nav.file_input_active) {
+        try label(instance, target, x, 166, "保存するファイル名 (47バイト以内):", 22, 0x2147);
+        _ = target.fillRect(x, 204, @intCast(width - x * 2), 54, 0xffff);
+        var input_buf: [56]u8 = undefined;
+        const input_line = try std.fmt.bufPrint(&input_buf, "{s}_", .{nav.fileInputSlice()});
+        try label(instance, target, x + 12, 218, input_line, 24, 0x2147);
+        try label(instance, target, x, 272, "Enter: 保存  Esc: 取消", 20, 0x528a);
+        if (nav.file_input_invalid) {
+            try label(instance, target, x, 306, "不正な名前です (/ \\ 不可、1〜47バイト)", 20, 0xb104);
+        }
+        return;
+    }
+
+    const actions = if (portrait)
+        [_][]const u8{ "O:開く", "S:保存", "A:別名", "N:新規", "D:削除" }
+    else
+        [_][]const u8{ "O: 開く", "S: 保存", "A: 別名保存", "N: 新規", "D: 削除" };
+    const slot_w = @divTrunc(width, 5);
+    for (actions, 0..) |act, i| {
+        const bx = @as(i32, @intCast(i)) * slot_w + 6;
+        const bw: u32 = @intCast(slot_w - 12);
+        const del_warn = (i == 4 and nav.file_delete_confirm);
+        _ = target.fillRect(bx, 166, bw, 54, if (del_warn) 0xb104 else 0xffff);
+        try label(instance, target, bx + 10, 181, act, if (portrait) 18 else 22, if (del_warn) 0xffff else 0x2147);
+    }
+
+    if (nav.file_count == 0) {
+        try label(instance, target, x, 268, if (nav.file_list_state == .unavailable) "SDカード準備中、または未接続です" else "保存された文書はありません (A で別名保存)", 22, 0x528a);
+        return;
+    }
+    const row_top: i32 = 248;
+    const row_height: i32 = if (portrait) 54 else 46;
+    const open_name = nav.docNameSlice();
+    for (nav.files[0..nav.file_count], 0..) |entry, i| {
+        const selected = nav.file_selected == i;
+        const is_open = open_name.len > 0 and std.mem.eql(u8, open_name, entry.slice());
+        const rx: i32 = if (portrait) x - 8 else if (i < 8) 48 else 656;
+        const ry: i32 = row_top + @as(i32, @intCast(if (portrait) i else i % 8)) * row_height;
+        const rw: u32 = if (portrait) @intCast(width - x * 2 + 16) else 576;
+        _ = target.fillRect(rx, ry, rw, @intCast(row_height - 4), if (selected) 0x2147 else 0xffff);
+        var row_buf: [64]u8 = undefined;
+        const row = try std.fmt.bufPrint(&row_buf, "{s}{s}", .{ entry.slice(), if (is_open) " [開]" else "" });
+        try label(instance, target, rx + 12, ry + (if (portrait) @as(i32, 14) else @as(i32, 10)), row, 22, if (selected) 0xffff else 0x2147);
+    }
+}
+
 /// Portrait navigation renders into the panel's native surface.
-pub fn renderPortrait(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
+pub inline fn renderPortrait(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
     const nav = request.navigation orelse return error.Range;
     if (nav.screen == .home) return renderPortraitHome(instance, request);
     const target = adapter.surface.Surface.init(request.frame[0..request.frame_length], 720, 1280, 1440) orelse return error.Geometry;
     nav.chapter_count = try pack.counts();
     _ = target.fillRect(0, 0, 720, 1280, 0xf7bd);
     switch (nav.screen) {
+        .files => try filesScreen(instance, target, nav, request.text_length, request.ruby_count, 36),
         .wifi => try wifiScreen(instance, target, nav, request.private_input, 36),
         .ssh => {
             if (request.private_input) |view| try privateSetup(instance, target, view, 36) else try sshStatus(instance, target, nav, 36);
@@ -464,7 +570,7 @@ pub fn renderPortrait(instance: *Session, request: *const protocol.Request, pack
         try label(instance, target, 128, 1232, "前の一覧", 20, 0xffff);
         try label(instance, target, 368, 1232, "次の一覧", 20, 0xffff);
     } else try label(instance, target, 8, 1232, "Home", 20, 0xffff);
-    if ((nav.screen == .ssh or nav.screen == .wifi) and request.private_input != null) try instance.renderKeyboard(request, target);
+    if (((nav.screen == .ssh or nav.screen == .wifi) and request.private_input != null) or (nav.screen == .files and nav.file_input_active)) try instance.renderKeyboard(request, target);
 }
 
 /// Portrait Home uses the panel's physical coordinates and shared card geometry.
@@ -485,13 +591,15 @@ pub fn renderPortraitHome(instance: *Session, request: *const protocol.Request) 
         _ = target.fillRect(@intCast(N.portrait_home_x), @intCast(y), N.portrait_home_width, N.portrait_home_card_height, if (nav.home_selection == i) 0x2147 else 0xffff);
         try label(instance, target, @intCast(N.portrait_home_x + 24), @intCast(y + 49), title, 28, if (nav.home_selection == i) 0xffff else 0x2147);
     }
-    _ = target.fillRect(@intCast(N.portrait_home_x), N.portrait_ssh_top, N.portrait_home_width, N.portrait_ssh_height, if (nav.home_selection == 6) 0x2147 else 0xffff);
-    try label(instance, target, @intCast(N.portrait_home_x + 24), N.portrait_ssh_top + 25, "t  SSH / 準備中", 28, if (nav.home_selection == 6) 0xffff else 0x2147);
+    _ = target.fillRect(@intCast(N.portrait_home_x), N.portrait_ssh_top, N.portrait_ssh_width, N.portrait_ssh_height, if (nav.home_selection == 6) 0x2147 else 0xffff);
+    try label(instance, target, @intCast(N.portrait_home_x + 24), N.portrait_ssh_top + 25, "t  SSH", 28, if (nav.home_selection == 6) 0xffff else 0x2147);
+    _ = target.fillRect(@intCast(N.portrait_files_x), N.portrait_ssh_top, N.portrait_files_width, N.portrait_ssh_height, if (nav.home_selection == 7) 0x2147 else 0xffff);
+    try label(instance, target, @intCast(N.portrait_files_x + 24), N.portrait_ssh_top + 25, "f  ファイル", 28, if (nav.home_selection == 7) 0xffff else 0x2147);
     _ = target.fillRect(0, 1208, 720, 72, 0x2147);
     try label(instance, target, 36, 1230, "タッチで選択 / 矢印・Enter", 24, 0xffff);
 }
 
-pub fn render(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
+pub inline fn render(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
     const nav = request.navigation orelse return error.Range;
     const physical = adapter.surface.Surface.init(request.frame[0..request.frame_length], 720, 1280, 1440) orelse return error.Geometry;
     const target = rotated.Rotated.init(physical);
@@ -500,6 +608,11 @@ pub fn render(instance: *Session, request: *const protocol.Request, pack: catalo
     const config = request.config.*;
     _ = target.fillRect(0, 0, 1280, 720, 0xf7bd);
     switch (nav.screen) {
+        .files => {
+            try filesScreen(instance, target, nav, request.text_length, request.ruby_count, 48);
+            try footer(instance, target, false, false);
+            if (nav.file_input_active) try instance.renderKeyboard(request, target);
+        },
         .wifi => {
             try wifiScreen(instance, target, nav, request.private_input, 48);
             try footer(instance, target, false, false);
@@ -527,9 +640,10 @@ pub fn render(instance: *Session, request: *const protocol.Request, pack: catalo
                 try label(instance, target, x + 24, y + 34, title, 28, if (nav.home_selection == i) 0xffff else 0x2147);
             }
             const N = @import("navigation.zig").State;
+            _ = target.fillRect(N.landscape_files_x, N.landscape_files_y, N.landscape_files_width, N.landscape_files_height, if (nav.home_selection == 7) 0x2147 else 0xffff);
+            try label(instance, target, N.landscape_files_x + 24, N.landscape_files_y + 20, "f  ファイル / 保存・開く", 24, if (nav.home_selection == 7) 0xffff else 0x2147);
             _ = target.fillRect(N.landscape_ssh_x, N.landscape_ssh_y, N.landscape_ssh_width, N.landscape_ssh_height, if (nav.home_selection == 6) 0x2147 else 0xffff);
             try label(instance, target, N.landscape_ssh_x + 24, N.landscape_ssh_y + 20, "t  SSH / 準備中", 24, if (nav.home_selection == 6) 0xffff else 0x2147);
-            try label(instance, target, 48, 596, "本はオフラインで読めます。", 24, 0x528a);
             try footer(instance, target, false, false);
         },
         .chapters => {

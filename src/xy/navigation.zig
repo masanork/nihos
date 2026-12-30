@@ -6,7 +6,16 @@ pub const section = config.section;
 const theme_key linksection(config.data_section) = "theme".*;
 const dark_name linksection(config.data_section) = "dark".*;
 const light_name linksection(config.data_section) = "light".*;
-pub const Screen = enum(u8) { document, home, chapters, reading, settings, credits, examples, exercise, card_view, certification, ssh, wifi };
+pub const Screen = enum(u8) { document, home, chapters, reading, settings, credits, examples, exercise, card_view, certification, ssh, wifi, files };
+pub const FileListState = enum(u8) { idle, ready, unavailable, failed };
+pub const FileNotice = enum(u8) { none, saved, loaded, deleted, created, unavailable, full, not_found, invalid_name, busy, failed };
+pub const FileEntry = struct {
+    name: [47]u8 = @splat(0),
+    name_len: u8 = 0,
+    pub inline fn slice(self: *const FileEntry) []const u8 {
+        return self.name[0..self.name_len];
+    }
+};
 pub const WifiStatus = enum(u8) { unavailable, disconnected, connecting, connected, failed };
 pub const WifiScanState = enum(u8) { idle, scanning, ready, failed };
 pub const WifiScanEntry = struct {
@@ -121,8 +130,28 @@ pub const State = struct {
     rtc_day: u8 = 0,
     rtc_hour: u8 = 0,
     rtc_minute: u8 = 0,
+    doc_name: [47]u8 = @splat(0),
+    doc_name_len: u8 = 0,
+    doc_dirty: bool = false,
+    file_list_state: FileListState = .idle,
+    file_notice: FileNotice = .none,
+    files: [16]FileEntry = @splat(.{}),
+    file_count: u8 = 0,
+    file_selected: u8 = 0,
+    file_delete_confirm: bool = false,
+    file_input_active: bool = false,
+    file_input_invalid: bool = false,
+    file_input: [47]u8 = @splat(0),
+    file_input_len: u8 = 0,
     can_try: bool = false,
     card: CardViewData = .{},
+
+    pub inline fn docNameSlice(self: *const State) []const u8 {
+        return self.doc_name[0..self.doc_name_len];
+    }
+    pub inline fn fileInputSlice(self: *const State) []const u8 {
+        return self.file_input[0..self.file_input_len];
+    }
 
     pub fn home(self: *State) linksection(section) void {
         self.screen = .home;
@@ -185,7 +214,7 @@ pub const State = struct {
             .document => {},
             .home => switch (key) {
                 .up, .left => self.home_selection -|= 1,
-                .down, .right => self.home_selection = @min(6, self.home_selection + 1),
+                .down, .right => self.home_selection = @min(7, self.home_selection + 1),
                 .enter => self.activateHome(),
                 .text => |byte| switch (byte) {
                     'n', 'N' => self.screen = .document,
@@ -196,6 +225,7 @@ pub const State = struct {
                     },
                     'r', 'R' => self.screen = .reading,
                     't', 'T' => self.screen = .ssh,
+                    'f', 'F' => self.screen = .files,
                     else => {},
                 },
                 else => {},
@@ -262,7 +292,7 @@ pub const State = struct {
                 .enter => self.screen = .document,
                 else => {},
             },
-            .ssh, .wifi => {},
+            .ssh, .wifi, .files => {},
         }
         view.style.ruby_px = @max(8, view.style.body_px / 2);
     }
@@ -275,6 +305,7 @@ pub const State = struct {
                 self.screen = .settings;
             },
             6 => self.screen = .ssh,
+            7 => self.screen = .files,
             else => {},
         }
     }
@@ -286,6 +317,13 @@ pub const State = struct {
     pub const portrait_home_card_height: u32 = 132;
     pub const portrait_ssh_top: u32 = 1108;
     pub const portrait_ssh_height: u32 = 80;
+    pub const portrait_ssh_width: u32 = 316;
+    pub const portrait_files_x: u32 = 368;
+    pub const portrait_files_width: u32 = 316;
+    pub const landscape_files_x: u32 = 48;
+    pub const landscape_files_y: u32 = 566;
+    pub const landscape_files_width: u32 = 568;
+    pub const landscape_files_height: u32 = 64;
     pub const landscape_ssh_x: u32 = 664;
     pub const landscape_ssh_y: u32 = 566;
     pub const landscape_ssh_width: u32 = 568;
@@ -295,8 +333,15 @@ pub const State = struct {
     pub fn touchPortraitHome(self: *State, x: u32, y: u32) linksection(section) void {
         if (self.screen != .home or x < portrait_home_x or x >= portrait_home_x + portrait_home_width or y < portrait_home_top) return;
         if (y >= portrait_ssh_top and y < portrait_ssh_top + portrait_ssh_height) {
-            self.home_selection = 6;
-            return self.activateHome();
+            if (x < portrait_home_x + portrait_ssh_width) {
+                self.home_selection = 6;
+                return self.activateHome();
+            }
+            if (x >= portrait_files_x and x < portrait_files_x + portrait_files_width) {
+                self.home_selection = 7;
+                return self.activateHome();
+            }
+            return;
         }
         const offset = y - portrait_home_top;
         const index = offset / portrait_home_pitch;
@@ -381,6 +426,10 @@ pub const State = struct {
                     self.home_selection = 6;
                     return self.activateHome();
                 }
+                if (x >= landscape_files_x and x < landscape_files_x + landscape_files_width and y >= landscape_files_y and y < landscape_files_y + landscape_files_height) {
+                    self.home_selection = 7;
+                    return self.activateHome();
+                }
                 if (y >= 170 and y < 570 and x >= 48 and x < 1232) {
                     const col: u8 = if (x < 640) 0 else 1;
                     const row: u8 = @intCast((y - 170) / 130);
@@ -409,7 +458,7 @@ pub const State = struct {
             .certification => self.screen = .settings,
             .credits => self.screen = .reading,
             .card_view => self.screen = self.return_screen,
-            .examples, .exercise, .ssh, .wifi => {},
+            .examples, .exercise, .ssh, .wifi, .files => {},
             .document => self.home(),
         }
     }
@@ -535,4 +584,30 @@ test "utcToJst handles day, month, year, and leap-year rollovers" {
     try std.testing.expectEqual(CalendarTime{ .year = 2024, .month = 2, .day = 29, .hour = 1, .minute = 0 }, utcToJst(2024, 2, 28, 16, 0));
     try std.testing.expectEqual(CalendarTime{ .year = 2025, .month = 3, .day = 1, .hour = 1, .minute = 0 }, utcToJst(2025, 2, 28, 16, 0));
     try std.testing.expectEqual(CalendarTime{ .year = 2026, .month = 5, .day = 1, .hour = 0, .minute = 59 }, utcToJst(2026, 4, 30, 15, 59));
+}
+
+test "files screen is reachable from home by touch and keyboard" {
+    var view: config.Config = .{};
+    var state: State = .{};
+    state.home();
+    state.touchPortraitHome(State.portrait_files_x + 1, State.portrait_ssh_top + 1);
+    try std.testing.expectEqual(Screen.files, state.screen);
+    state.handle(.escape, &view);
+    try std.testing.expectEqual(Screen.home, state.screen);
+    // Gap between portrait SSH and files buttons does nothing.
+    state.touchPortraitHome(State.portrait_home_x + State.portrait_ssh_width + 4, State.portrait_ssh_top + 1);
+    try std.testing.expectEqual(Screen.home, state.screen);
+    state.touch(State.landscape_files_x + 1, State.landscape_files_y + 1, &view);
+    try std.testing.expectEqual(Screen.files, state.screen);
+    state.handle(.escape, &view);
+    state.handle(.{ .text = 'f' }, &view);
+    try std.testing.expectEqual(Screen.files, state.screen);
+    state.handle(.escape, &view);
+    state.home_selection = 6;
+    state.handle(.down, &view);
+    state.handle(.enter, &view);
+    try std.testing.expectEqual(Screen.files, state.screen);
+    // Footer home button returns home.
+    state.touch(10, 670, &view);
+    try std.testing.expectEqual(Screen.home, state.screen);
 }

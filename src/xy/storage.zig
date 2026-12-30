@@ -4,6 +4,15 @@ const std = @import("std");
 const document = @import("document.zig");
 pub const code_section = if (@import("builtin").os.tag == .freestanding) ".flash.xytext" else if (@import("builtin").object_format == .macho) "__TEXT,__text" else ".text";
 pub const ruby_magic = "\x1eNIHOS-XY-RUBY-1\n";
+pub const max_files = 16;
+pub const max_name_bytes = 47;
+pub const FileName = struct {
+    bytes: [max_name_bytes]u8 = @splat(0),
+    len: u8 = 0,
+    pub inline fn slice(self: *const FileName) []const u8 {
+        return self.bytes[0..self.len];
+    }
+};
 pub const Error = error{ StorageUnavailable, StorageBusy, StorageDenied, StorageStale, StorageFull, StorageNotFound, StorageLimit, StorageOutcomeUnknown, StorageFailed };
 pub const Operation = enum(u32) {
     query = 1,
@@ -93,7 +102,78 @@ pub const Client = struct {
         if (!validUtf8(destination[0..size])) return error.StorageFailed;
         return destination[0..size];
     }
+    pub inline fn list(self: Client, out: []FileName) Error!usize {
+        var output: [1024]u8 = undefined;
+        const encoded = try self.call(.{ .operation = .list }, &output);
+        return parseFileList(encoded, out);
+    }
+    pub inline fn remove(self: Client, name: []const u8) Error!void {
+        if (!validFileName(name)) return error.StorageFailed;
+        var output: [1024]u8 = undefined;
+        _ = try self.call(.{ .operation = .begin }, &output);
+        self.removeStaged(name, &output) catch |err| {
+            _ = self.call(.{ .operation = .rollback }, &output) catch return error.StorageOutcomeUnknown;
+            return err;
+        };
+    }
+    inline fn removeStaged(self: Client, name: []const u8, output: []u8) Error!void {
+        const handle = decimalU32(try self.call(.{ .operation = .open, .offset = 0, .text = name }, output)) catch return error.StorageFailed;
+        _ = try self.call(.{ .operation = .remove, .handle = handle }, output);
+        _ = try self.call(.{ .operation = .sync }, output);
+    }
 };
+
+pub inline fn validFileName(name: []const u8) bool {
+    if (name.len == 0 or name.len > max_name_bytes) return false;
+    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return false;
+    for (name) |c| {
+        if (c < 0x20 or c == 0x7f or c == '/' or c == '\\') return false;
+    }
+    return validUtf8(name);
+}
+
+pub inline fn parseFileList(encoded: []const u8, out: []FileName) Error!usize {
+    if (encoded.len < 2 or encoded[0] != '(' or encoded[encoded.len - 1] != ')') return error.StorageFailed;
+    var index: usize = 1;
+    const end = encoded.len - 1;
+    var count: usize = 0;
+    while (index < end) {
+        while (index < end and encoded[index] == ' ') : (index += 1) {}
+        if (index >= end) break;
+        if (encoded[index] != '"') return error.StorageFailed;
+        if (count >= out.len) return error.StorageLimit;
+        index += 1;
+        var entry: FileName = .{};
+        var closed = false;
+        while (index < end) {
+            const c = encoded[index];
+            index += 1;
+            if (c == '"') {
+                closed = true;
+                break;
+            }
+            const decoded: u8 = if (c == '\\') blk: {
+                if (index >= end) return error.StorageFailed;
+                const esc = encoded[index];
+                index += 1;
+                break :blk switch (esc) {
+                    '\\' => '\\',
+                    '"' => '"',
+                    'n' => '\n',
+                    't' => '\t',
+                    else => return error.StorageFailed,
+                };
+            } else c;
+            if (entry.len >= max_name_bytes) return error.StorageLimit;
+            entry.bytes[entry.len] = decoded;
+            entry.len += 1;
+        }
+        if (!closed or !validFileName(entry.slice())) return error.StorageFailed;
+        out[count] = entry;
+        count += 1;
+    }
+    return count;
+}
 
 /// Unsigned decimal only. The service prints canonical digits, and the std
 /// formatter would otherwise be emitted into SRAM.
@@ -348,4 +428,88 @@ test "document ruby envelope preserves plain text, ruby spans, and atomicity" {
     try small.insertUtf8("keep");
     try std.testing.expectError(error.StorageLimit, decodeDocument(encoded, &small));
     try std.testing.expectEqualStrings("keep", small.slice());
+}
+
+test "file name validation and list parsing handle ASCII, UTF-8, escapes, and errors" {
+    try std.testing.expect(validFileName("draft.txt"));
+    try std.testing.expect(validFileName("メモ.txt"));
+    try std.testing.expect(validFileName("my \"note\""));
+    try std.testing.expect(!validFileName(""));
+    try std.testing.expect(!validFileName("."));
+    try std.testing.expect(!validFileName(".."));
+    try std.testing.expect(!validFileName("a/b"));
+    try std.testing.expect(!validFileName("a\\b"));
+    try std.testing.expect(!validFileName("bad\nname"));
+    try std.testing.expect(!validFileName("bad\x7fname"));
+    const long_name: [48]u8 = @splat('a');
+    try std.testing.expect(!validFileName(&long_name));
+    try std.testing.expect(!validFileName(&.{ 0xC0, 0x80 }));
+
+    var entries: [max_files]FileName = @splat(.{});
+    try std.testing.expectEqual(@as(usize, 0), try parseFileList("()", &entries));
+    const count = try parseFileList("(\"draft.txt\" \"メモ.txt\" \"a \\\"b\\\" c\")", &entries);
+    try std.testing.expectEqual(@as(usize, 3), count);
+    try std.testing.expectEqualStrings("draft.txt", entries[0].slice());
+    try std.testing.expectEqualStrings("メモ.txt", entries[1].slice());
+    try std.testing.expectEqualStrings("a \"b\" c", entries[2].slice());
+
+    try std.testing.expectError(error.StorageFailed, parseFileList("(\"a\\\\b\")", &entries));
+
+    try std.testing.expectError(error.StorageFailed, parseFileList("not-a-list", &entries));
+    try std.testing.expectError(error.StorageFailed, parseFileList("(\"unterminated)", &entries));
+    try std.testing.expectError(error.StorageFailed, parseFileList("(\"bad\\x\")", &entries));
+    try std.testing.expectError(error.StorageFailed, parseFileList("(\"../evil\")", &entries));
+    try std.testing.expectError(error.StorageFailed, parseFileList("(foo)", &entries));
+
+    var tiny: [1]FileName = @splat(.{});
+    try std.testing.expectError(error.StorageLimit, parseFileList("(\"a\" \"b\")", &tiny));
+    const too_long = "(\"" ++ "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" ++ "\")";
+    try std.testing.expectError(error.StorageLimit, parseFileList(too_long, &entries));
+}
+
+test "client list and remove follow sqld transactional sequence without closing removed handle" {
+    const Fake = struct {
+        ops: [8]Operation = @splat(.query),
+        count: usize = 0,
+        fail_remove: bool = false,
+        fn call(ctx: ?*anyopaque, request: Request, output: []u8) Error![]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (self.count < self.ops.len) {
+                self.ops[self.count] = request.operation;
+                self.count += 1;
+            }
+            return switch (request.operation) {
+                .list => std.fmt.bufPrint(output, "(\"a.txt\" \"b.txt\")", .{}) catch return error.StorageFailed,
+                .begin, .rollback, .sync => output[0..0],
+                .open => blk: {
+                    if (request.offset != 0 or !std.mem.eql(u8, request.text, "a.txt")) return error.StorageFailed;
+                    break :blk std.fmt.bufPrint(output, "4", .{}) catch return error.StorageFailed;
+                },
+                .remove => blk: {
+                    if (request.handle != 4) return error.StorageFailed;
+                    if (self.fail_remove) return error.StorageBusy;
+                    break :blk output[0..0];
+                },
+                .close => return error.StorageStale,
+                else => return error.StorageFailed,
+            };
+        }
+    };
+    var fake = Fake{};
+    const client = Client{ .provider = .{ .context = &fake, .call = Fake.call } };
+    var entries: [4]FileName = @splat(.{});
+    try std.testing.expectEqual(@as(usize, 2), try client.list(&entries));
+    try std.testing.expectEqualStrings("a.txt", entries[0].slice());
+    try std.testing.expectEqualStrings("b.txt", entries[1].slice());
+
+    fake.count = 0;
+    try client.remove("a.txt");
+    try std.testing.expectEqualSlices(Operation, &.{ .begin, .open, .remove, .sync }, fake.ops[0..fake.count]);
+
+    fake.count = 0;
+    fake.fail_remove = true;
+    try std.testing.expectError(error.StorageBusy, client.remove("a.txt"));
+    try std.testing.expectEqualSlices(Operation, &.{ .begin, .open, .remove, .rollback }, fake.ops[0..fake.count]);
+
+    try std.testing.expectError(error.StorageFailed, client.remove("../bad"));
 }

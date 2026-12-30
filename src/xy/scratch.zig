@@ -7,7 +7,7 @@ pub const scheme = @import("scheme_runtime.zig");
 pub const document = @import("document.zig");
 // Immutable presentation text follows the existing diagnostic font placement;
 // host targets retain their ordinary read-only segment.
-pub const help_text linksection(if (@import("builtin").os.tag == .freestanding) ".flash.rodata.display" else if (@import("builtin").object_format == .macho) "__TEXT,__const" else ".rodata") = "Type directly into *scratch*.\n\nArrows: move   Backspace: delete before\nCtrl-D: delete after   Ctrl-Z: undo\nEsc: minibuffer   Ctrl-C: cancel\n\nMinibuffer: Scheme expression or command\nCommands: log, mem, tasks, undo, forget-undo\nJapanese input: ime toggles romaji input; Space converts\nEval source: eval-buffer   Reset VM: reset-scheme\n\nSave: (buffer/save! \"name\")\nLoad: (buffer/load! \"name\")\nStorage must be available.\n\nEnter or Esc: return to *scratch*".*;
+pub const help_text linksection(if (@import("builtin").os.tag == .freestanding) ".flash.rodata.display" else if (@import("builtin").object_format == .macho) "__TEXT,__const" else ".rodata") = "Type directly into *scratch*.\n\nArrows: move   Backspace: delete before\nCtrl-D: delete after   Ctrl-Z: undo\nEsc: minibuffer   Ctrl-C: cancel\n\nMinibuffer: Scheme expression or command\nCommands: files, save, new, log, mem, tasks, undo, forget-undo\nJapanese input: ime toggles romaji input; Space converts\nEval source: eval-buffer   Reset VM: reset-scheme\n\nSave: (buffer/save! \"name\")\nLoad: (buffer/load! \"name\")\nStorage must be available.\n\nEnter or Esc: return to *scratch*".*;
 pub const Doc = document.Document(4096, 256, 2048, 1, 64);
 pub const camera = @import("camera.zig");
 pub const card = @import("card.zig");
@@ -70,6 +70,7 @@ pub const AsyncImePort = struct {
     poll: *const fn (*anyopaque, *Model, usize) bool,
 };
 const DeferredTouchKind = enum { down, move, up, cancel };
+const FileAction = enum(u8) { none, list, load, save, remove };
 pub const Model = struct {
     pub const TerminalPortType = TerminalPort;
     pub const PrivateInputPortType = PrivateInputPort;
@@ -143,12 +144,17 @@ pub const Model = struct {
     /// Optional provider for the legacy SKK composition core.
     ime_provider: ?ime_omni.OmniProvider,
     async_ime: ?*const AsyncImePort,
+    file_action: FileAction,
+    file_arg: [scheme.storage.max_name_bytes]u8,
+    file_arg_len: u8,
+    saved_doc_revision: u32,
 
     pub fn initInPlace(self: *Model) linksection(scheme.code_section) void {
         @memset(std.mem.asBytes(self), 0);
         self.ime = .{ .mode = .direct };
         self.nav.chapter_count = .{ 3, 13, 3, 32 };
         self.doc.revision = 1;
+        self.saved_doc_revision = 1;
         self.doc.next_group_id = 1;
         self.revision = 1;
         self.resetScheme();
@@ -404,7 +410,145 @@ pub const Model = struct {
         self.changed();
     }
     fn changed(self: *Model) void {
+        self.nav.doc_dirty = (self.doc.revision != self.saved_doc_revision);
         self.revision +%= 1;
+    }
+    inline fn setDocName(self: *Model, name: []const u8) void {
+        const len = @min(name.len, self.nav.doc_name.len);
+        @memset(&self.nav.doc_name, 0);
+        @memcpy(self.nav.doc_name[0..len], name[0..len]);
+        self.nav.doc_name_len = @intCast(len);
+        self.saved_doc_revision = self.doc.revision;
+        self.nav.doc_dirty = false;
+    }
+    inline fn clearDocName(self: *Model) void {
+        @memset(&self.nav.doc_name, 0);
+        self.nav.doc_name_len = 0;
+    }
+    inline fn updateFileList(self: *Model, listed: []const scheme.storage.FileName, count: usize) void {
+        const capped: u8 = @intCast(@min(count, self.nav.files.len));
+        for (0..self.nav.files.len) |i| {
+            if (i < capped) {
+                self.nav.files[i] = .{ .name = listed[i].bytes, .name_len = listed[i].len };
+            } else {
+                self.nav.files[i] = .{};
+            }
+        }
+        self.nav.file_count = capped;
+        if (capped == 0) {
+            self.nav.file_selected = 0;
+        } else if (self.nav.file_selected >= capped) {
+            self.nav.file_selected = capped - 1;
+        }
+        self.nav.file_list_state = .ready;
+    }
+    inline fn mapStorageError(err: scheme.Error) navigation.FileNotice {
+        return switch (err) {
+            error.StorageUnavailable => .unavailable,
+            error.StorageFull => .full,
+            error.StorageNotFound => .not_found,
+            error.StorageBusy => .busy,
+            error.StorageLimit => .invalid_name,
+            else => .failed,
+        };
+    }
+    inline fn requestFileAction(self: *Model, action: FileAction, name: []const u8) void {
+        if (self.vm.running or self.file_action != .none) return;
+        const len = @min(name.len, self.file_arg.len);
+        @memset(&self.file_arg, 0);
+        @memcpy(self.file_arg[0..len], name[0..len]);
+        self.file_arg_len = @intCast(len);
+        self.file_action = action;
+        self.evaluate("f", true);
+    }
+    inline fn runFileAction(self: *Model) void {
+        const action = self.file_action;
+        var name_buf: [scheme.storage.max_name_bytes]u8 = self.file_arg;
+        const name = name_buf[0..self.file_arg_len];
+        self.file_action = .none;
+        self.file_arg_len = 0;
+        self.vm.running = true;
+        defer {
+            self.vm.running = false;
+            self.changed();
+        }
+        self.changed();
+        var listed: [scheme.storage.max_files]scheme.storage.FileName = undefined;
+        switch (action) {
+            .none => {},
+            .list => {
+                if (self.storage_client.list(&listed)) |n| {
+                    self.updateFileList(&listed, n);
+                } else |err| {
+                    self.nav.file_count = 0;
+                    self.nav.file_selected = 0;
+                    self.nav.file_list_state = if (err == error.StorageUnavailable) .unavailable else .failed;
+                    self.nav.file_notice = mapStorageError(err);
+                }
+            },
+            .load => {
+                if (self.loadDocument(name)) |_| {
+                    self.nav.file_notice = .loaded;
+                    self.nav.file_delete_confirm = false;
+                    self.nav.screen = .document;
+                } else |err| {
+                    self.nav.file_notice = mapStorageError(err);
+                }
+            },
+            .save => {
+                if (!scheme.storage.validFileName(name)) {
+                    self.nav.file_notice = .invalid_name;
+                    return;
+                }
+                if (self.saveDocument(name)) |_| {
+                    self.nav.file_notice = .saved;
+                    if (self.storage_client.list(&listed)) |n| {
+                        self.updateFileList(&listed, n);
+                    } else |err| {
+                        self.nav.file_list_state = if (err == error.StorageUnavailable) .unavailable else .failed;
+                    }
+                } else |err| {
+                    self.nav.file_notice = mapStorageError(err);
+                }
+            },
+            .remove => {
+                if (self.storage_client.remove(name)) |_| {
+                    if (std.mem.eql(u8, self.nav.docNameSlice(), name)) self.clearDocName();
+                    self.nav.file_delete_confirm = false;
+                    self.nav.file_notice = .deleted;
+                    if (self.storage_client.list(&listed)) |n| {
+                        self.updateFileList(&listed, n);
+                    } else |err| {
+                        self.nav.file_list_state = if (err == error.StorageUnavailable) .unavailable else .failed;
+                    }
+                } else |err| {
+                    self.nav.file_delete_confirm = false;
+                    self.nav.file_notice = mapStorageError(err);
+                }
+            },
+        }
+    }
+    inline fn beginSaveAs(self: *Model) void {
+        self.nav.file_delete_confirm = false;
+        self.nav.file_input_invalid = false;
+        @memset(&self.nav.file_input, 0);
+        const cur = self.nav.docNameSlice();
+        @memcpy(self.nav.file_input[0..cur.len], cur);
+        self.nav.file_input_len = @intCast(cur.len);
+        self.nav.file_input_active = true;
+        self.changed();
+    }
+    inline fn newDocument(self: *Model) void {
+        self.doc.clear();
+        self.clearDocName();
+        self.saved_doc_revision = self.doc.revision;
+        self.top_row = 0;
+        self.nav.file_delete_confirm = false;
+        self.nav.file_input_active = false;
+        self.nav.file_input_invalid = false;
+        self.nav.file_notice = .created;
+        self.nav.screen = .document;
+        self.changed();
     }
     /// Only a public failure category enters the render model; no peer data,
     /// credentials or raw backend error text are retained here.
@@ -744,6 +888,128 @@ pub const Model = struct {
             if (!port.write(port.context, bytes)) self.status = .buffer_full;
             return;
         }
+        if (self.nav.screen == .files) {
+            if (self.nav.file_input_active) {
+                switch (key) {
+                    .escape, .cancel => {
+                        self.nav.file_input_active = false;
+                        self.nav.file_input_invalid = false;
+                        self.changed();
+                    },
+                    .backspace => {
+                        self.nav.file_input_len = @intCast(document.prevClusterStart(self.nav.fileInputSlice(), self.nav.file_input_len) catch 0);
+                        self.nav.file_input_invalid = false;
+                        self.changed();
+                    },
+                    .text => |byte| {
+                        if (byte < 0x20 or byte >= 0x7f or byte == '/' or byte == '\\' or self.nav.file_input_len >= self.nav.file_input.len) {
+                            self.nav.file_input_invalid = true;
+                        } else {
+                            self.nav.file_input[self.nav.file_input_len] = byte;
+                            self.nav.file_input_len += 1;
+                            self.nav.file_input_invalid = false;
+                        }
+                        self.changed();
+                    },
+                    .enter => {
+                        const trimmed = std.mem.trim(u8, self.nav.fileInputSlice(), " ");
+                        if (!scheme.storage.validFileName(trimmed)) {
+                            self.nav.file_input_invalid = true;
+                            self.changed();
+                            return;
+                        }
+                        self.nav.file_input_active = false;
+                        self.nav.file_input_invalid = false;
+                        self.requestFileAction(.save, trimmed);
+                    },
+                    else => {},
+                }
+                return;
+            }
+            const is_delete = (key == .text and (key.text == 'd' or key.text == 'D'));
+            switch (key) {
+                .escape, .cancel => {
+                    if (self.nav.file_delete_confirm) {
+                        self.nav.file_delete_confirm = false;
+                    } else {
+                        self.nav.home();
+                    }
+                    self.changed();
+                    return;
+                },
+                .up, .left => {
+                    self.nav.file_delete_confirm = false;
+                    self.nav.file_selected -|= 1;
+                    self.changed();
+                    return;
+                },
+                .down, .right => {
+                    self.nav.file_delete_confirm = false;
+                    if (self.nav.file_count > 0 and self.nav.file_selected + 1 < self.nav.file_count) {
+                        self.nav.file_selected += 1;
+                    }
+                    self.changed();
+                    return;
+                },
+                .enter => {
+                    self.nav.file_delete_confirm = false;
+                    if (self.nav.file_count > 0) {
+                        self.requestFileAction(.load, self.nav.files[self.nav.file_selected].slice());
+                    }
+                    return;
+                },
+                .text => |byte| switch (byte) {
+                    'o', 'O' => {
+                        self.nav.file_delete_confirm = false;
+                        if (self.nav.file_count > 0) {
+                            self.requestFileAction(.load, self.nav.files[self.nav.file_selected].slice());
+                        }
+                        return;
+                    },
+                    's', 'S' => {
+                        self.nav.file_delete_confirm = false;
+                        if (self.nav.doc_name_len > 0) {
+                            self.requestFileAction(.save, self.nav.docNameSlice());
+                        } else {
+                            self.beginSaveAs();
+                        }
+                        return;
+                    },
+                    'a', 'A' => {
+                        self.beginSaveAs();
+                        return;
+                    },
+                    'n', 'N' => {
+                        self.newDocument();
+                        return;
+                    },
+                    'd', 'D' => {
+                        if (self.nav.file_count > 0) {
+                            if (self.nav.file_delete_confirm) {
+                                self.requestFileAction(.remove, self.nav.files[self.nav.file_selected].slice());
+                            } else {
+                                self.nav.file_delete_confirm = true;
+                                self.changed();
+                            }
+                        }
+                        return;
+                    },
+                    'r', 'R' => {
+                        self.nav.file_delete_confirm = false;
+                        self.nav.file_notice = .none;
+                        self.requestFileAction(.list, "");
+                        return;
+                    },
+                    else => {},
+                },
+                else => {},
+            }
+            if (!is_delete and self.nav.file_delete_confirm) {
+                self.nav.file_delete_confirm = false;
+                self.changed();
+            }
+            return;
+        }
         if (self.nav.screen != .document) {
             if (self.nav.screen == .card_view and key == .enter) {
                 var insert_buf: [256]u8 = undefined;
@@ -759,9 +1025,17 @@ pub const Model = struct {
             const nav_key: navigation.Key = switch (key) {
                 inline else => |value, tag| @unionInit(navigation.Key, @tagName(tag), value),
             };
+            const prev_screen = self.nav.screen;
             if (self.nav.screen == .examples or self.nav.screen == .exercise) {
                 if (self.learning) |l| l.handle(&self.nav, nav_key) else self.nav.screen = .reading;
             } else self.nav.handle(nav_key, &self.vm.view);
+            if (prev_screen != .files and self.nav.screen == .files) {
+                self.nav.file_delete_confirm = false;
+                self.nav.file_input_active = false;
+                self.nav.file_input_invalid = false;
+                self.nav.file_notice = .none;
+                self.requestFileAction(.list, "");
+            }
             return;
         }
         if (self.imeRoute(key)) return;
@@ -801,7 +1075,23 @@ pub const Model = struct {
                         self.status = .command_full;
                         return;
                     }
-                    if (std.mem.eql(u8, text, "home")) self.nav.home() else if (std.mem.eql(u8, text, "ime")) {
+                    if (std.mem.eql(u8, text, "home")) self.nav.home() else if (std.mem.eql(u8, text, "files")) {
+                        self.nav.screen = .files;
+                        self.nav.file_delete_confirm = false;
+                        self.nav.file_input_active = false;
+                        self.nav.file_input_invalid = false;
+                        self.nav.file_notice = .none;
+                        self.requestFileAction(.list, "");
+                    } else if (std.mem.eql(u8, text, "save")) {
+                        if (self.nav.doc_name_len > 0) {
+                            self.requestFileAction(.save, self.nav.docNameSlice());
+                        } else {
+                            self.nav.screen = .files;
+                            self.nav.file_notice = .none;
+                            self.requestFileAction(.list, "");
+                            self.beginSaveAs();
+                        }
+                    } else if (std.mem.eql(u8, text, "new")) self.newDocument() else if (std.mem.eql(u8, text, "ime")) {
                         self.ime.mode = if (self.ime.mode == .direct) .hiragana else .direct;
                     } else if (std.mem.eql(u8, text, "help")) self.mode = .help else if (std.mem.eql(u8, text, "reset-scheme")) self.resetScheme() else if (std.mem.eql(u8, text, "eval-buffer")) self.evaluate(self.doc.slice(), false) else if (text.len != 0) self.evaluate(text, text[0] != '(' and text[0] != '\'' and text[0] != '`' and text[0] != ',');
                 },
@@ -855,6 +1145,7 @@ pub const Model = struct {
     fn softKeyboardContext(self: *const Model) u8 {
         if (self.private_input != null) return 6;
         if (self.terminal != null) return 5;
+        if (self.nav.screen == .files and self.nav.file_input_active) return 7;
         if (self.nav.screen == .exercise and self.portrait_touch and self.learning != null) {
             return if (self.learning.?.editing_notes) 4 else 3;
         }
@@ -1026,6 +1317,41 @@ pub const Model = struct {
                 }
             }
         }
+        if (self.nav.screen == .files and !self.nav.file_input_active) {
+            if (y >= 166 and y < 224) {
+                const width: u32 = if (self.portrait_touch) 720 else 1280;
+                const slot = @min(@as(u32, 4), (x * 5) / width);
+                const keys = [5]u8{ 'o', 's', 'a', 'n', 'd' };
+                self.handle(.{ .text = keys[slot] });
+                return;
+            }
+            const footer_y: u32 = if (self.portrait_touch) 1208 else 648;
+            if (y >= 248 and y < footer_y) {
+                const idx_opt: ?u8 = if (self.portrait_touch) blk: {
+                    const row = (y - 248) / 54;
+                    break :blk if (row < 16) @intCast(row) else null;
+                } else blk: {
+                    if (x < 48 or x >= 1232) break :blk null;
+                    const row = (y - 248) / 46;
+                    if (row >= 8) break :blk null;
+                    const col: u8 = if (x < 640) 0 else 1;
+                    break :blk col * 8 + @as(u8, @intCast(row));
+                };
+                if (idx_opt) |idx| {
+                    if (idx < self.nav.file_count) {
+                        if (idx == self.nav.file_selected and !self.nav.file_delete_confirm) {
+                            self.handle(.enter);
+                        } else {
+                            self.nav.file_selected = idx;
+                            self.nav.file_delete_confirm = false;
+                            self.changed();
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+        const prev_screen = self.nav.screen;
         if (self.nav.screen == .examples or self.nav.screen == .exercise) {
             if (self.learning) |l| {
                 if (self.portrait_touch) l.touchPortrait(&self.nav, x, y, self.softKeyboardVisible()) else l.touch(&self.nav, x, y);
@@ -1033,6 +1359,17 @@ pub const Model = struct {
         } else if (self.portrait_touch) {
             self.nav.touchPortrait(x, y, &self.vm.view);
         } else self.nav.touch(x, y, &self.vm.view);
+        if (prev_screen != .files and self.nav.screen == .files) {
+            self.nav.file_delete_confirm = false;
+            self.nav.file_input_active = false;
+            self.nav.file_input_invalid = false;
+            self.nav.file_notice = .none;
+            self.requestFileAction(.list, "");
+        } else if (prev_screen == .files and self.nav.screen != .files) {
+            self.nav.file_input_active = false;
+            self.nav.file_input_invalid = false;
+            self.nav.file_delete_confirm = false;
+        }
         if (self.private_input != null and self.nav.screen != .ssh and self.nav.screen != .wifi) self.detachPrivateInput();
         self.changed();
     }
@@ -1106,6 +1443,10 @@ pub const Model = struct {
         self.evaluateOnStackSync(source, named);
     }
     pub fn evaluateOnStackSync(self: *Model, source: []const u8, named: bool) linksection(scheme.code_section) void {
+        if (self.file_action != .none) {
+            self.runFileAction();
+            return;
+        }
         // A storage wait may present the initial revision before the reply arrives.
         defer self.changed();
         _ = self.doc.beginUndoGroup();
@@ -1128,6 +1469,7 @@ pub const Model = struct {
         if (self.mode == .system) return error.EditorFailure;
         const payload = try scheme.storage.encodeDocument(&self.doc, &self.snapshot.bytes);
         try self.storage_client.save(name, payload);
+        self.setDocName(name);
     }
     pub fn documentText(self: *Model) linksection(scheme.code_section) []const u8 {
         return self.doc.slice();
@@ -1138,6 +1480,7 @@ pub const Model = struct {
         const text = try self.storage_client.load(name, &self.snapshot.bytes);
         try scheme.storage.decodeDocument(text, &self.doc);
         self.top_row = 0;
+        self.setDocName(name);
     }
     pub fn cameraInfo(self: *Model, camera_handle: i32) linksection(scheme.code_section) scheme.Error!camera.Info {
         return self.camera.info(camera_handle);
@@ -1276,6 +1619,15 @@ pub const Model = struct {
                 if (!std.unicode.utf8ValidateSlice(text)) {
                     self.status = .invalid_input;
                     self.changed();
+                } else if (self.nav.screen == .files and self.nav.file_input_active) {
+                    if (self.nav.file_input_len + text.len <= self.nav.file_input.len) {
+                        @memcpy(self.nav.file_input[self.nav.file_input_len..][0..text.len], text);
+                        self.nav.file_input_len += @intCast(text.len);
+                        self.nav.file_input_invalid = false;
+                    } else {
+                        self.nav.file_input_invalid = true;
+                    }
+                    self.changed();
                 } else if (self.mode == .edit) self.insert(text) else if (self.mode == .command) {
                     self.appendCommand(text);
                     self.changed();
@@ -1335,7 +1687,16 @@ pub const Model = struct {
         grid.wrap_pending = false;
         grid.scrolls = 0;
         _ = grid.setScrollTop(1);
-        grid.write(if (self.mode == .help) "xy / *help*\n" else "xy / *scratch* [RAM]\n");
+        if (self.mode == .help) {
+            grid.write("xy / *help*\n");
+        } else if (self.nav.doc_name_len > 0) {
+            grid.write("xy / ");
+            grid.write(self.nav.docNameSlice());
+            if (self.nav.doc_dirty) grid.write(" *");
+            grid.write("\n");
+        } else {
+            grid.write("xy / *scratch* [RAM]\n");
+        }
         if (self.mode == .help) {
             grid.write(&help_text);
             return;
@@ -2697,4 +3058,201 @@ test "sliced scratch cancellation drains before releasing ticket" {
     try std.testing.expect(dispatch.current == 0);
     try std.testing.expectEqualStrings("21", model.reply[0..model.reply_length]);
     std.debug.print("SLICED_SCRATCH polls={d} replay=x retained=3200 recovery=42\n", .{polls});
+}
+
+test "file manager UI lists, saves, loads with ruby, creates new, confirms delete, and handles errors" {
+    const MemStore = struct {
+        const Slot = struct { used: bool = false, name: [47]u8 = @splat(0), name_len: usize = 0, data: [512]u8 = @splat(0), data_len: usize = 0 };
+        slots: [16]Slot = @splat(.{}),
+        active_slot: usize = 0,
+        active_handle: u32 = 0,
+        unavailable: bool = false,
+        fn find(self: *@This(), name: []const u8) ?usize {
+            for (&self.slots, 0..) |*s, i| {
+                if (s.used and std.mem.eql(u8, s.name[0..s.name_len], name)) return i;
+            }
+            return null;
+        }
+        fn call(ctx: ?*anyopaque, request: scheme.storage.Request, output: []u8) scheme.storage.Error![]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (self.unavailable) return error.StorageUnavailable;
+            switch (request.operation) {
+                .begin, .sync, .rollback => return output[0..0],
+                .close => {
+                    self.active_handle = 0;
+                    return output[0..0];
+                },
+                .list => {
+                    var pos: usize = 0;
+                    output[pos] = '(';
+                    pos += 1;
+                    var count: usize = 0;
+                    for (&self.slots) |*s| {
+                        if (!s.used) continue;
+                        if (count > 0) {
+                            output[pos] = ' ';
+                            pos += 1;
+                        }
+                        output[pos] = '"';
+                        pos += 1;
+                        @memcpy(output[pos..][0..s.name_len], s.name[0..s.name_len]);
+                        pos += s.name_len;
+                        output[pos] = '"';
+                        pos += 1;
+                        count += 1;
+                    }
+                    output[pos] = ')';
+                    pos += 1;
+                    return output[0..pos];
+                },
+                .open => {
+                    var idx = self.find(request.text);
+                    if (idx == null) {
+                        if (request.offset == 0) return error.StorageNotFound;
+                        for (&self.slots, 0..) |*s, i| {
+                            if (!s.used) {
+                                s.* = .{ .used = true, .name_len = request.text.len };
+                                @memcpy(s.name[0..request.text.len], request.text);
+                                idx = i;
+                                break;
+                            }
+                        }
+                    }
+                    const found = idx orelse return error.StorageFull;
+                    self.active_slot = found;
+                    self.active_handle = 10 + @as(u32, @intCast(found));
+                    return std.fmt.bufPrint(output, "{d}", .{self.active_handle}) catch return error.StorageFailed;
+                },
+                .resize => {
+                    self.slots[self.active_slot].data_len = request.offset;
+                    return output[0..0];
+                },
+                .write => {
+                    const s = &self.slots[self.active_slot];
+                    @memcpy(s.data[request.offset..][0..request.text.len], request.text);
+                    s.data_len = @max(s.data_len, request.offset + request.text.len);
+                    return output[0..0];
+                },
+                .stat => {
+                    const s = &self.slots[self.active_slot];
+                    return std.fmt.bufPrint(output, "{d}", .{s.data_len}) catch return error.StorageFailed;
+                },
+                .read => {
+                    const s = &self.slots[self.active_slot];
+                    const end = @min(s.data_len, request.offset + request.count);
+                    var pos: usize = 0;
+                    output[pos] = '(';
+                    pos += 1;
+                    var i: usize = request.offset;
+                    while (i < end) : (i += 1) {
+                        if (i > request.offset) {
+                            output[pos] = ' ';
+                            pos += 1;
+                        }
+                        const printed = std.fmt.bufPrint(output[pos..], "{d}", .{s.data[i]}) catch return error.StorageLimit;
+                        pos += printed.len;
+                    }
+                    output[pos] = ')';
+                    pos += 1;
+                    return output[0..pos];
+                },
+                .remove => {
+                    self.slots[self.active_slot] = .{};
+                    self.active_handle = 0;
+                    return output[0..0];
+                },
+                else => return error.StorageFailed,
+            }
+        }
+    };
+
+    var store = MemStore{};
+    var model: Model = undefined;
+    model.initInPlace();
+    model.storage_client.provider = .{ .context = &store, .call = MemStore.call };
+
+    // Insert Japanese text with ruby annotation and verify dirty state.
+    model.insert("漢字");
+    try model.doc.addRuby(0, 6, "かんじ");
+    try std.testing.expect(model.nav.doc_dirty);
+
+    // Minibuffer `files` opens file manager and lists (empty).
+    model.handle(.escape);
+    for ("files") |c| model.handle(.{ .text = c });
+    model.handle(.enter);
+    try std.testing.expectEqual(navigation.Screen.files, model.nav.screen);
+    try std.testing.expectEqual(navigation.FileListState.ready, model.nav.file_list_state);
+    try std.testing.expectEqual(@as(u8, 0), model.nav.file_count);
+
+    // Save As validation rejects bad names and accepts valid name.
+    model.handle(.{ .text = 'a' });
+    try std.testing.expect(model.nav.file_input_active);
+    model.handle(.{ .text = '/' });
+    try std.testing.expect(model.nav.file_input_invalid);
+    model.handle(.enter);
+    try std.testing.expect(model.nav.file_input_active);
+    for ("note.txt") |c| model.handle(.{ .text = c });
+    model.handle(.enter);
+    try std.testing.expect(!model.nav.file_input_active);
+    try std.testing.expectEqual(navigation.FileNotice.saved, model.nav.file_notice);
+    try std.testing.expectEqualStrings("note.txt", model.nav.docNameSlice());
+    try std.testing.expect(!model.nav.doc_dirty);
+    try std.testing.expectEqual(@as(u8, 1), model.nav.file_count);
+    try std.testing.expectEqualStrings("note.txt", model.nav.files[0].slice());
+
+    // Edit and save back to current filename via 's'.
+    model.nav.screen = .document;
+    model.insert("!");
+    try std.testing.expect(model.nav.doc_dirty);
+    model.handle(.escape);
+    for ("save") |c| model.handle(.{ .text = c });
+    model.handle(.enter);
+    try std.testing.expect(!model.nav.doc_dirty);
+
+    // New document clears buffer and filename.
+    model.handle(.escape);
+    for ("new") |c| model.handle(.{ .text = c });
+    model.handle(.enter);
+    try std.testing.expectEqual(navigation.Screen.document, model.nav.screen);
+    try std.testing.expectEqual(@as(usize, 0), model.doc.slice().len);
+    try std.testing.expectEqual(@as(u8, 0), model.nav.doc_name_len);
+
+    // Enter files from home, open via touch double-tap (select then open) preserving ruby.
+    model.nav.home();
+    model.handle(.{ .text = 'f' });
+    try std.testing.expectEqual(navigation.Screen.files, model.nav.screen);
+    model.portrait_touch = false;
+    model.touchNow(100, 260); // Row 0 already selected -> opens it.
+    try std.testing.expectEqual(navigation.Screen.document, model.nav.screen);
+    try std.testing.expectEqualStrings("漢字!", model.doc.slice());
+    try std.testing.expectEqual(@as(u32, 1), model.doc.ruby_count);
+    try std.testing.expectEqualStrings("かんじ", model.doc.ruby_arena[model.doc.ruby_spans[0].ruby_start..model.doc.ruby_spans[0].ruby_end]);
+    try std.testing.expectEqualStrings("note.txt", model.nav.docNameSlice());
+    try std.testing.expect(!model.nav.doc_dirty);
+
+    // 2-step delete: first D sets confirm, Escape cancels; D then D removes and clears doc_name.
+    model.nav.home();
+    model.handle(.{ .text = 'f' });
+    model.handle(.{ .text = 'd' });
+    try std.testing.expect(model.nav.file_delete_confirm);
+    model.handle(.escape);
+    try std.testing.expect(!model.nav.file_delete_confirm);
+    try std.testing.expectEqual(navigation.Screen.files, model.nav.screen);
+    model.handle(.{ .text = 'd' });
+    model.handle(.{ .text = 'd' });
+    try std.testing.expectEqual(navigation.FileNotice.deleted, model.nav.file_notice);
+    try std.testing.expectEqual(@as(u8, 0), model.nav.file_count);
+    try std.testing.expectEqual(@as(u8, 0), model.nav.doc_name_len);
+
+    // Action bar touch in portrait dispatches 'n' (new).
+    model.portrait_touch = true;
+    model.touchNow(500, 190); // Slot 3 of 5 = 'n'
+    try std.testing.expectEqual(navigation.Screen.document, model.nav.screen);
+
+    // Unavailable storage surfaces clean error state.
+    store.unavailable = true;
+    model.nav.home();
+    model.handle(.{ .text = 'f' });
+    try std.testing.expectEqual(navigation.FileListState.unavailable, model.nav.file_list_state);
+    try std.testing.expectEqual(navigation.FileNotice.unavailable, model.nav.file_notice);
 }
