@@ -1043,6 +1043,7 @@ noinline fn captureXySystem() linksection(if (xy_workspace) ".flash.xytext" else
             scratch.snapshot.write(&xy_tasks_footer);
         },
     }
+    scratch.finishSystemCapture();
 }
 noinline fn traceScratch(log: anytype) linksection(".flash.xytext") void {
     if (scratch.vm.running) return;

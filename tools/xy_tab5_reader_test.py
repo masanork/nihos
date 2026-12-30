@@ -337,5 +337,29 @@ class DeviceReader(unittest.TestCase):
             self.key(131); self.render()
         self.assertTrue(has_code_page)
 
+    def test_console_screen_landscape_and_portrait(self):
+        # Landscape: open via Home footer touch, render, and return via Esc.
+        self.render()
+        self.vm.xy_tab5_touch(960, 680)
+        self.assertEqual(self.state(0), 13)
+        console_land = self.render()
+        self.key(27)
+        self.assertEqual(self.state(0), 1)
+        home_land = self.render()
+        self.assertNotEqual(console_land, home_land)
+        # Open via 'c' key as well.
+        self.key('c')
+        self.assertEqual(self.state(0), 13)
+        self.key(27)
+        self.assertEqual(self.state(0), 1)
+        # Portrait: open via Home footer touch, render, and return via Esc.
+        self.vm.xy_tab5_set_portrait(True)
+        self.render()
+        self.vm.xy_tab5_touch(450, 1240)
+        self.assertEqual(self.state(0), 13)
+        self.render()
+        self.key(27)
+        self.assertEqual(self.state(0), 1)
+
 
 if __name__=='__main__':unittest.main()

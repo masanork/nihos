@@ -357,6 +357,19 @@ test "portrait card scene renders synthetic data and returns on touch" {
     home_req.text = preview_body.ptr;
     home_req.text_length = preview_body.len;
     try reading.render(instance, &home_req, pack);
+    nav.screen = .console;
+    const repl_log = "> (+ 20 22)\n42\n! Error\n# help\n";
+    const repl_in = "(ls)";
+    var repl_req = request;
+    repl_req.text = repl_log.ptr;
+    repl_req.text_length = repl_log.len;
+    repl_req.status = repl_in.ptr;
+    repl_req.status_length = repl_in.len;
+    repl_req.keyboard = 1;
+    repl_req.reserved_bottom_px = @intCast(@import("soft_keyboard.zig").height);
+    try reading.render(instance, &repl_req, pack);
+    repl_req.reserved_bottom_px = @intCast(@import("soft_keyboard.zig").geometry(.portrait).keyboardHeight());
+    try reading.renderPortrait(instance, &repl_req, pack);
     try std.testing.expectEqualSlices(u8, &(@as([16]u8, @splat(0xa5))), pixels[pixels.len - 16 ..]);
 }
 

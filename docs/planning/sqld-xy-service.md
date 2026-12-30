@@ -107,6 +107,17 @@ Scheme の `(buffer/save! ...)` / `(buffer/load! ...)` を直接入力せずに�
   - エディタ本文領域のタップは描画済みの文字座標マップ（横書き・縦書き両対応）から最寄り書記素位置へカーソルを移動する（変換中は確定）。
 - 確認境界: ホスト単体テスト・RV32 ELF/SRAM監査・Tab5実機シリアル起動確認と、物理画面/タッチ操作による目視確認は区別して扱う。
 
+## コンソール / Scheme REPL 画面（`xy`）
+
+独立した POSIX シェルではなく、履歴・スクロール付きの Scheme REPL 画面（`Screen.console`）を追加した。
+
+- 入口: ホーム画面の `c` キーまたはフッター右の `c  コンソール (REPL)` ボタン、またはエディタのミニバッファ `:repl` / `:console`。
+- クイックコマンドチップ（タップ実行）: `help`, `ls`, `space`, `mem`, `tasks`, `log`, `wifi`, `doc`。
+- 組込みコマンド: `help` / `?`, `clear` / `cls`（`Ctrl-L`）, `doc`, `wifi`, `save`, `reset`, `home`, `edit`, `files`。
+- 登録済み Scheme 短縮コマンド: `ls`（`(fs/list)`）, `space`（`(fs/space)`）, `gen`（`(fs/generation)`）, `mem`, `tasks`, `log`, `undo`, `forget-undo`。未登録の単一識別子は Scheme 変数として再評価する。
+- 履歴と表示: 入力履歴16件（`↑`/`↓` またはヘッダー `▲`/`▼`）、4 KiB スクロールログ（本文上半分タップで上スクロール、下半分で下スクロール）、入力色分け（`> ` / `! ` / `# `）。`mem` / `tasks` / `log` のスナップショット取得時は `.system` モードへ遷移せず REPL ログ末尾へ追記する。
+- 状態領域: ログ・入力・履歴バッファはすべて PSRAM の `Model` / `navigation.State` 内に配置し、常駐 SRAM を消費しない。
+
 ## 初期上限と起動
 
 - image 4 MiB、単一file 1 MiB、名前16個、handle16個、名前47 UTF-8 bytes。一階層の専用namespace。
