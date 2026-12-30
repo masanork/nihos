@@ -543,6 +543,16 @@ noinline fn step(now: u64) linksection(".flash.text.time") !void {
             failures = 0;
         };
     }
+    if (client.split_ip != 0) {
+        if (!attempt_bound) {
+            attempt_bound = true;
+            report.acquisitions +|= 1;
+        }
+        if (client.phase == .done and ready_at == null) ready_at = stamp;
+        if (ready_at) |since| if (stamp - since >= 30_000_000) {
+            failures = 0;
+        };
+    }
     if (client.dhcp_client) |*v4| if (v4.lease != null) {
         if (!attempt_bound) {
             attempt_bound = true;
@@ -719,13 +729,15 @@ pub fn snapshot() Report {
     result.station = @backingInt(client.phase);
     result.configured = @intFromBool(switch (configuration.mode) {
         .disabled, .forget, .scan_only => false,
-        .auto_saved => client.has_saved_network or client.phase == .connect or client.phase == .link or client.phase == .lease,
+        .auto_saved => client.has_saved_network or client.phase == .connect or client.phase == .link or client.phase == .lease or client.phase == .split_address,
         .saved, .network, .persist_network => true,
     });
     result.capabilities = client.peer_capabilities;
     result.bluetooth_status = client.bluetooth_status;
     if (c6_offload and offload_active) {
         if (state_storage.offload.addresses.address) |address| result.ip = address.ip;
+    } else if (client.split_ip != 0) {
+        result.ip = client.split_ip;
     } else if (client.dhcp_client) |v4| {
         if (v4.lease) |lease| result.ip = lease.ip;
     }
@@ -784,6 +796,10 @@ pub inline fn hasSavedNetwork() bool {
 
 pub inline fn scanPhase() hosted.ScanPhase {
     return if (phase != .off) client.scan_phase else .idle;
+}
+
+pub inline fn usingSplit() bool {
+    return phase != .off and client.split_ip != 0;
 }
 
 pub inline fn scanAps() []const hosted.ScanAp {
@@ -861,6 +877,7 @@ pub fn takeTime() ?hosted.sntp.Sample {
     if (c6_offload and offload_active) {
         return hosted.c6_time_policy.take(&offload_sample, now, state_storage.offload.addresses.current(state_storage.offload.clock.generation) != null);
     }
+    if (client.takeSplitTime()) |sample| return sample;
     return state_storage.time.take(now);
 }
 

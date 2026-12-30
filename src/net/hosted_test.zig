@@ -957,3 +957,87 @@ test "scan timeout and RPC rejection degrade gracefully without failing station"
     try client.receive(.{ .interface = 3, .payload = try reply(&r, 3, 776, 1, db.slice()) }, 104);
     try std.testing.expectEqual(station.Phase.done, client.phase);
 }
+
+test "Hosted 3.0.10 Network Split adopts IPv4, fetches C6 SNTP time, and keeps split_ip during scan" {
+    var client: station.Client = .{};
+    var b: [256]u8 = undefined;
+    client.beginDual(.auto_saved, 0, true);
+    client.keep_serving = true;
+    client.version = .{ 3, 0, 10 };
+    client.version_known = true;
+    client.peer_rpc_version = 2;
+    client.wifi_started = true;
+    client.connected = true;
+    client.phase = .link;
+
+    // On link-up, Hosted 3.0.10 enters split_address and queries RPC 353 instead of P4 DHCP.
+    const req = try stepRpc(&client, 100, &b);
+    try std.testing.expectEqual(@as(u32, 353), req.id);
+    try std.testing.expectEqual(station.Phase.split_address, client.phase);
+    try std.testing.expect(client.dhcp_client == null);
+
+    // Initial dhcp_up=0 response keeps waiting in split_address without failing.
+    var r: [256]u8 = undefined;
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 609, req.uid, &.{ 8, 0, 16, 1, 24, 0, 80, 0 }) }, 110);
+    try std.testing.expectEqual(station.Phase.split_address, client.phase);
+    try std.testing.expectEqual(@as(u32, 0), client.split_ip);
+    try std.testing.expectEqual(@as(usize, 0), (try client.tx(120)).len);
+
+    // Event_DhcpDnsStatus (777) delivers full IPv4 snapshot and finishes in .done.
+    var ev_buf: [128]u8 = undefined;
+    var ev = wire.Writer{ .out = &ev_buf };
+    try ev.uint(1, 0);
+    try ev.uint(2, 1);
+    try ev.uint(3, 1);
+    try ev.data(4, "192.168.10.42\x00");
+    try ev.data(5, "255.255.255.0\x00");
+    try ev.data(6, "192.168.10.1\x00");
+    try ev.uint(7, 1);
+    try ev.data(8, "192.168.10.1\x00");
+    try ev.uint(10, 0);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 3, 777, 1, ev.slice()) }, 200);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expectEqual(@as(u32, 0xc0a80a2a), client.split_ip);
+    try std.testing.expectEqual(@as(u32, 0xffffff00), client.split_mask);
+    try std.testing.expectEqual(@as(u32, 0xc0a80a01), client.split_gateway);
+    try std.testing.expectEqual(@as(u32, 0xc0a80a01), client.split_dns);
+
+    // Next tx in .done issues C6 SNTP CustomRpc (388).
+    const t_req = try stepRpc(&client, 200, &b);
+    try std.testing.expectEqual(@as(u32, 388), t_req.id);
+    try std.testing.expectEqual(@as(u32, 0x4e54_5151), try wire.integer(t_req.body, 1));
+    const t_raw = (try wire.data(t_req.body, 2)).?;
+    try std.testing.expectEqual(@as(usize, 16), t_raw.len);
+    const req_id = std.mem.readInt(u32, t_raw[4..8], .little);
+    const gen = std.mem.readInt(u64, t_raw[8..16], .little);
+
+    // Accept ack (644) and receive SNTP result event (788).
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 644, t_req.uid, &.{ 8, 0 }) }, 210);
+    var res_data: [32]u8 = @splat(0);
+    res_data[0] = 1;
+    res_data[1] = 1;
+    std.mem.writeInt(u32, res_data[4..8], req_id, .little);
+    std.mem.writeInt(u64, res_data[8..16], gen, .little);
+    std.mem.writeInt(u64, res_data[16..24], 1_798_600_000, .little);
+    var res_buf: [64]u8 = undefined;
+    var rw = wire.Writer{ .out = &res_buf };
+    try rw.uint(1, 0);
+    try rw.uint(2, 0x4e54_5152);
+    try rw.data(3, &res_data);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 3, 788, 1, rw.slice()) }, 220);
+    const sample = client.takeSplitTime().?;
+    try std.testing.expectEqual(@as(u64, 1_798_600_000_000_000), sample.unix_us);
+    try std.testing.expect(client.takeSplitTime() == null);
+
+    // Non-zero CustomRpc ack degrades gracefully without failing station.
+    client.split_time_due = 300;
+    const t_req2 = try stepRpc(&client, 300, &b);
+    try std.testing.expectEqual(@as(u32, 388), t_req2.id);
+    try client.receive(.{ .interface = 3, .payload = try reply(&r, 2, 644, t_req2.uid, &.{ 8, 1 }) }, 310);
+    try std.testing.expectEqual(station.Phase.done, client.phase);
+    try std.testing.expect(client.split_time_outstanding == null);
+
+    // AP scan preserves split_ip.
+    try std.testing.expect(client.requestScan(400));
+    try std.testing.expectEqual(@as(u32, 0xc0a80a2a), client.split_ip);
+}

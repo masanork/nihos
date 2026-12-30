@@ -281,11 +281,11 @@ noinline fn serviceNetwork() linksection(if (options.camera_id or (options.devic
         network_ready = false;
         print("Wi-Fi disconnected; addresses retired, retry scheduled\n");
     }
-    if (!network_ready and state.ip != 0 and (!network_config.ipv6 or state.linklocal != 0)) {
+    if (!network_ready and state.ip != 0 and (!network_config.ipv6 or state.linklocal != 0 or network.usingSplit())) {
         network_ready = true;
         var line: [96]u8 = undefined;
         const message = std.fmt.bufPrint(&line, "Wi-Fi IPv4: {d}.{d}.{d}.{d}{s}\n", .{
-            state.ip >> 24, (state.ip >> 16) & 255, (state.ip >> 8) & 255, state.ip & 255, if (network_config.ipv6) "; IPv6 link-local ready" else "",
+            state.ip >> 24, (state.ip >> 16) & 255, (state.ip >> 8) & 255, state.ip & 255, if (state.linklocal != 0) "; IPv6 link-local ready" else "",
         }) catch fail("network message");
         print(message);
         print("NIHOS_NATIVE_NETWORK_READY\n");

@@ -109,7 +109,7 @@ pub const Configuration = struct {
         };
     }
 };
-pub const Phase = enum { handshake, version, init_wifi, storage, mode, start, ps, mac, config, connect, link, lease, done, failed, bt_init, bt_enable, get_config, restore, scan_start, scan_wait, scan_num, scan_record };
+pub const Phase = enum { handshake, version, init_wifi, storage, mode, start, ps, mac, config, connect, link, lease, done, failed, bt_init, bt_enable, get_config, restore, scan_start, scan_wait, scan_num, scan_record, split_address };
 pub const Error = wire.Error || dhcp.Error || ipv6.Error || error{ Timeout, Disconnected, InvalidArgument };
 pub const Client = struct {
     join: Join = .saved,
@@ -159,6 +159,84 @@ pub const Client = struct {
     scan_remaining: u16 = 0,
     scan_aps: [max_scan_aps]ScanAp = @splat(.{}),
     scan_count: u8 = 0,
+    split_ip: u32 = 0,
+    split_mask: u32 = 0,
+    split_gateway: u32 = 0,
+    split_dns: u32 = 0,
+    split_generation: u64 = 1,
+    split_next_poll: u64 = 0,
+    split_time_id: u32 = 1,
+    split_time_outstanding: ?u32 = null,
+    split_time_uid: u32 = 0,
+    split_time_due: u64 = 0,
+    split_time_sample: ?sntp.Sample = null,
+
+    pub inline fn isHostedSplit(self: *const Client) bool {
+        return self.keep_serving and self.version_known and ((std.mem.eql(u32, &self.version, &.{ 3, 0, 10 }) and self.peer_rpc_version == 2) or std.mem.eql(u32, &self.version, &.{ 2, 13, 1 }));
+    }
+
+    pub inline fn takeSplitTime(self: *Client) ?sntp.Sample {
+        const sample = self.split_time_sample orelse return null;
+        self.split_time_sample = null;
+        return sample;
+    }
+
+    inline fn parseSplitIpv4(raw: []const u8) ?u32 {
+        const end = std.mem.indexOfScalar(u8, raw, 0) orelse raw.len;
+        const text = raw[0..end];
+        if (text.len < 7 or text.len > 15) return null;
+        var result: u32 = 0;
+        var octet: u32 = 0;
+        var digits: u8 = 0;
+        var dots: u8 = 0;
+        for (text) |ch| {
+            if (ch == '.') {
+                if (digits == 0 or dots >= 3 or octet > 255) return null;
+                result = (result << 8) | octet;
+                octet = 0;
+                digits = 0;
+                dots += 1;
+            } else if (ch >= '0' and ch <= '9') {
+                if (digits >= 3) return null;
+                octet = octet * 10 + (ch - '0');
+                digits += 1;
+            } else return null;
+        }
+        if (digits == 0 or dots != 3 or octet > 255) return null;
+        return (result << 8) | octet;
+    }
+
+    inline fn applySplitStatus(self: *Client, body: []const u8, now: u64) bool {
+        const iface = wire.integer(body, 1) catch return false;
+        const link_up = wire.integer(body, 2) catch return false;
+        const dhcp_up = wire.integer(body, 3) catch return false;
+        const resp = wire.integer(body, 10) catch return false;
+        if (iface != 0 or resp != 0) return false;
+        if (dhcp_up == 0 or link_up == 0) {
+            self.split_ip = 0;
+            self.split_mask = 0;
+            self.split_gateway = 0;
+            self.split_dns = 0;
+            return false;
+        }
+        const ip_raw = (wire.data(body, 4) catch null) orelse return false;
+        const ip = parseSplitIpv4(ip_raw) orelse return false;
+        const first = ip >> 24;
+        if (first == 0 or first == 127 or first >= 224 or ip >> 16 == 0xa9fe) return false;
+        const mask = if (wire.data(body, 5) catch null) |m| (parseSplitIpv4(m) orelse 0) else 0;
+        const gateway = if (wire.data(body, 6) catch null) |g| (parseSplitIpv4(g) orelse 0) else 0;
+        const dns = if (wire.data(body, 8) catch null) |d| (parseSplitIpv4(d) orelse 0) else 0;
+        if (self.split_ip != ip) {
+            self.split_generation +%= 1;
+            if (self.split_generation == 0) self.split_generation = 1;
+        }
+        self.split_ip = ip;
+        self.split_mask = mask;
+        self.split_gateway = gateway;
+        self.split_dns = dns;
+        if (self.split_time_due == 0) self.split_time_due = now;
+        return true;
+    }
 
     pub inline fn requestScan(self: *Client, now: u64) bool {
         if (self.phase != .done or !self.wifi_started) return false;
@@ -297,18 +375,61 @@ pub const Client = struct {
                         self.advance(.scan_num, now);
                         return;
                     }
+                    if (response.id == 777 and self.keep_serving) {
+                        const has_ip = self.applySplitStatus(response.body, now);
+                        if (has_ip and (self.phase == .split_address or (self.phase == .link and self.connected))) {
+                            self.advance(.done, now);
+                        }
+                        return;
+                    }
+                    if (response.id == 788 and self.keep_serving) {
+                        const status = wire.integer(response.body, 1) catch 1;
+                        const msg_id = wire.integer(response.body, 2) catch 0;
+                        const raw = (wire.data(response.body, 3) catch null) orelse return;
+                        if (status == 0 and msg_id == 0x4e54_5152 and raw.len == 32 and raw[0] == 1 and raw[1] <= 1) {
+                            const req_id = std.mem.readInt(u32, raw[4..8], .little);
+                            const gen = std.mem.readInt(u64, raw[8..16], .little);
+                            if (self.split_time_outstanding == req_id and gen == self.split_generation) {
+                                self.split_time_outstanding = null;
+                                self.split_time_uid = 0;
+                                const seconds = std.mem.readInt(u64, raw[16..24], .little);
+                                if (raw[1] == 1 and seconds >= 1_700_000_000) {
+                                    self.split_time_sample = .{ .unix_us = seconds * 1_000_000, .received = now, .stratum = 0, .rtt_us = 0 };
+                                    self.split_time_due = now +| (6 * 3600 * 1_000_000);
+                                } else {
+                                    self.split_time_due = now +| 10_000_000;
+                                }
+                            }
+                        }
+                        return;
+                    }
                     if (response.id == 775) self.connected = true;
                     if (response.id == 776) {
                         const was_connected = self.connected;
                         self.connected = false;
+                        self.split_ip = 0;
+                        self.split_mask = 0;
+                        self.split_gateway = 0;
+                        self.split_dns = 0;
+                        self.split_time_outstanding = null;
+                        self.split_time_uid = 0;
+                        self.split_time_due = 0;
                         const details = (try wire.data(response.body, 2)) orelse return error.Malformed;
                         self.disconnect_reason = try wire.integer(details, 4);
-                        if (was_connected or self.dhcp_client != null or self.ipv6_client != null or self.phase == .connect or self.phase == .link or self.phase == .lease) {
+                        if (was_connected or self.dhcp_client != null or self.ipv6_client != null or self.phase == .connect or self.phase == .link or self.phase == .lease or self.phase == .split_address) {
                             self.dhcp_client = null;
                             self.ipv6_client = null;
                             self.phase = .failed;
                             return error.Disconnected;
                         }
+                    }
+                    return;
+                }
+                if (response.id == 644 and self.phase == .done and self.split_time_uid != 0 and response.uid == self.split_time_uid) {
+                    self.split_time_uid = 0;
+                    if ((wire.integer(response.body, 1) catch 1) != 0) {
+                        self.split_time_outstanding = null;
+                        self.split_time_due = now +| 60_000_000;
                     }
                     return;
                 }
@@ -331,7 +452,7 @@ pub const Client = struct {
                     }
                     return;
                 }
-                const allow_nonzero = self.phase == .version or self.phase == .get_config or self.phase == .scan_start or self.phase == .scan_num or self.phase == .scan_record;
+                const allow_nonzero = self.phase == .version or self.phase == .get_config or self.phase == .scan_start or self.phase == .scan_num or self.phase == .scan_record or self.phase == .split_address;
                 if (self.rpc_status != 0 and !allow_nonzero) {
                     self.phase = .failed;
                     return error.Rejected;
@@ -453,6 +574,15 @@ pub const Client = struct {
                             }
                         }
                     },
+                    .split_address => {
+                        if (self.rpc_status == 0 and self.applySplitStatus(response.body, now)) {
+                            self.advance(.done, now);
+                        } else {
+                            self.transmitted = false;
+                            self.active_id = null;
+                            self.split_next_poll = now + 1_500_000;
+                        }
+                    },
                     else => return error.Malformed,
                 }
             },
@@ -513,6 +643,31 @@ pub const Client = struct {
                     return self.encodeFrame(wire.station_interface, packet);
                 }
             }
+            if (self.isHostedSplit() and self.split_ip != 0 and self.split_time_due != 0 and now >= self.split_time_due) {
+                if (self.split_time_outstanding != null) {
+                    self.split_time_outstanding = null;
+                    self.split_time_uid = 0;
+                    self.split_time_due = now +| 10_000_000;
+                } else if (self.uid < std.math.maxInt(u32)) {
+                    const req_id = self.split_time_id;
+                    self.split_time_id +%= 1;
+                    if (self.split_time_id == 0) self.split_time_id = 1;
+                    self.uid += 1;
+                    self.split_time_uid = self.uid;
+                    self.split_time_outstanding = req_id;
+                    self.split_time_due = now +| 30_000_000;
+                    var raw: [16]u8 = @splat(0);
+                    raw[0] = 1;
+                    std.mem.writeInt(u32, raw[4..8], req_id, .little);
+                    std.mem.writeInt(u64, raw[8..16], self.split_generation, .little);
+                    var custom: [32]u8 = undefined;
+                    var writer = wire.Writer{ .out = &custom };
+                    try writer.uint(1, 0x4e54_5151);
+                    try writer.data(2, &raw);
+                    var payload: [64]u8 = undefined;
+                    return self.encodeFrame(3, try wire.request(&payload, 388, self.uid, writer.slice()));
+                }
+            }
             return &.{};
         }
         if (self.phase == .failed) return error.Rejected;
@@ -537,11 +692,22 @@ pub const Client = struct {
         }
         if (self.phase == .scan_wait) return &.{};
         if (self.phase == .link and self.connected) {
-            self.advance(.lease, now);
-            self.deadline = now + 45_000_000;
-            self.dhcp_client = .{ .mac = self.mac_address, .xid = @as(u32, @truncate(now)) ^ 0x4e49484f };
-            if (self.ipv6_enabled) self.ipv6_client = ipv6.Client.init(self.mac_address, now);
+            if (self.isHostedSplit()) {
+                if (self.split_ip != 0) {
+                    self.advance(.done, now);
+                } else {
+                    self.advance(.split_address, now);
+                    self.deadline = now + 30_000_000;
+                    self.split_next_poll = now;
+                }
+            } else {
+                self.advance(.lease, now);
+                self.deadline = now + 45_000_000;
+                self.dhcp_client = .{ .mac = self.mac_address, .xid = @as(u32, @truncate(now)) ^ 0x4e49484f };
+                if (self.ipv6_enabled) self.ipv6_client = ipv6.Client.init(self.mac_address, now);
+            }
         }
+        if (self.phase == .split_address and now < self.split_next_poll) return &.{};
         if (self.transmitted) return &.{};
         if (self.output_len != 0) return self.output[0..self.output_len];
         if (self.phase == .handshake) {
@@ -605,6 +771,7 @@ pub const Client = struct {
             },
             .scan_num => 288,
             .scan_record => 351,
+            .split_address => 353,
             .mode => blk: {
                 try body.uint(1, 1);
                 break :blk 260;
@@ -677,8 +844,14 @@ pub const Client = struct {
     pub noinline fn sent(self: *Client, now: u64) linksection(timeSection()) void {
         @memset(self.output[0..self.output_len], 0);
         self.output_len = 0;
-        if (self.phase == .handshake) self.advance(.version, now) else if (self.phase == .lease or (self.phase == .done and self.keep_serving)) {
+        if (self.phase == .handshake) {
+            self.advance(.version, now);
+        } else if (self.phase == .done and self.split_time_uid != 0) {
+            // Waiting for CustomRpc ack (644) / result event (788).
+        } else if (self.phase == .lease or (self.phase == .done and self.keep_serving and (self.dhcp_client != null or self.ipv6_client != null))) {
             if (self.tx_ipv6) self.ipv6_client.?.sent(now) else self.dhcp_client.?.sent(now);
+        } else if (self.phase == .split_address) {
+            self.transmitted = true;
         } else {
             self.transmitted = true;
             self.deadline = now + 5_000_000;
