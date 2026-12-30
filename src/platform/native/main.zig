@@ -1905,7 +1905,17 @@ fn serviceWifiSettings() linksection(".flash.xytext") void {
     }
     if (options.console_live and options.boot_fast) {
         const dev = board_devices.snapshot();
-        model.setClock(dev.rtc_valid != 0, @intCast(dev.year), @intCast(dev.month), @intCast(dev.day), @intCast(dev.hour), @intCast(dev.minute));
+        if (dev.rtc_valid != 0) {
+            model.setClock(true, @intCast(dev.year), @intCast(dev.month), @intCast(dev.day), @intCast(dev.hour), @intCast(dev.minute));
+        } else if (soft_wall_unix_us != 0) {
+            if (ui.timer().counter()) |now| if (now >= soft_wall_mono_us) {
+                const seconds = (soft_wall_unix_us + (now - soft_wall_mono_us)) / 1_000_000;
+                const maybe_dt: ?@import("tab5_rtc").DateTime = @import("tab5_rtc").fromUnixSection(seconds, ".flash.text.time") catch null;
+                if (maybe_dt) |dt| {
+                    model.setClock(true, dt.year, dt.month, dt.day, dt.hour, dt.minute);
+                }
+            };
+        }
     }
 }
 
@@ -2121,8 +2131,14 @@ const AutoLog = struct {
 };
 
 var time_report_at: u64 = 0;
+var soft_wall_unix_us: u64 = 0;
+var soft_wall_mono_us: u64 = 0;
 noinline fn serviceTime() linksection(".flash.text.time") void {
-    if (network.takeTime()) |sample| board_devices.applyNetworkTime(sample.unix_us, sample.received);
+    if (network.takeTime()) |sample| {
+        soft_wall_unix_us = sample.unix_us;
+        soft_wall_mono_us = sample.received;
+        board_devices.applyNetworkTime(sample.unix_us, sample.received);
+    }
     const now = ui.timer().counter() orelse return;
     if (now < time_report_at) return;
     time_report_at = now + 5_000_000;

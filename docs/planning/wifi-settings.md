@@ -40,7 +40,10 @@ failure, and after submission.
 
 The Home screen (landscape and portrait) shows a compact Wi-Fi status line
 (including SSID when known) and, once NTP synchronizes the RX8130CE RTC, the
-current time converted from UTC to JST (`YYYY-MM-DD HH:MM JST`).
+current time converted from UTC to JST (`YYYY-MM-DD HH:MM JST`). If the
+RX8130CE reports `VLF` (`NeedsInitialization` per ADR 0053), Home falls back to
+a volatile software clock anchored to the latest accepted SNTP sample without
+clearing hardware `VLF`.
 
 Host tests, static analysis, and image audits do not establish physical
 SD/Wi-Fi coexistence, wireless authentication, Flash wear/power-loss behavior,
