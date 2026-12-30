@@ -7,7 +7,7 @@ pub const scheme = @import("scheme_runtime.zig");
 pub const document = @import("document.zig");
 // Immutable presentation text follows the existing diagnostic font placement;
 // host targets retain their ordinary read-only segment.
-pub const help_text linksection(if (@import("builtin").os.tag == .freestanding) ".flash.rodata.display" else if (@import("builtin").object_format == .macho) "__TEXT,__const" else ".rodata") = "Type directly into *scratch*.\n\nArrows: move   Backspace: delete before\nCtrl-D: delete after   Ctrl-Z: undo\nEsc: minibuffer   Ctrl-C: cancel\n\nMinibuffer: Scheme expression or command\nCommands: files, save, new, log, mem, tasks, undo, forget-undo\nJapanese input: Ctrl-Space / Ctrl-\\ / JP key toggles; Space converts; 1-8 picks\nStatus bar tap: Home | ファイル | 保存 | [かな]/[英]\nEval source: eval-buffer   Reset VM: reset-scheme\n\nSave: (buffer/save! \"name\")\nLoad: (buffer/load! \"name\")\nStorage must be available.\n\nEnter or Esc: return to *scratch*".*;
+pub const help_text linksection(if (@import("builtin").os.tag == .freestanding) ".flash.rodata.display" else if (@import("builtin").object_format == .macho) "__TEXT,__const" else ".rodata") = "Type directly into *scratch*.\n\nArrows: move   Backspace: delete before\nCtrl-D: delete after   Ctrl-Z: undo\nEsc: minibuffer   Ctrl-C: cancel\n\nMinibuffer: Scheme expression or command\nCommands: files, save, new, repl, console, log, mem, tasks, ls, space, gen, undo, forget-undo\nJapanese input: Ctrl-Space / Ctrl-\\ / JP key toggles; Space converts; 1-8 picks\nStatus bar tap: Home | ファイル | 保存 | [かな]/[英]\nEval source: eval-buffer   Reset VM: reset-scheme\n\nSave: (buffer/save! \"name\")\nLoad: (buffer/load! \"name\")\nStorage must be available.\n\nEnter or Esc: return to *scratch*".*;
 pub const Doc = document.Document(4096, 256, 2048, 1, 64);
 pub const camera = @import("camera.zig");
 pub const card = @import("card.zig");
@@ -24,6 +24,9 @@ pub const Status = enum { none, buffer_full, undo_full, invalid_input, unknown_c
 const default_commands linksection(scheme.data_section) = ("(command/register! \"log\" (lambda () (system/log))) " ++
     "(command/register! \"mem\" (lambda () (system/memory))) " ++
     "(command/register! \"tasks\" (lambda () (system/tasks))) " ++
+    "(command/register! \"ls\" (lambda () (fs/list))) " ++
+    "(command/register! \"space\" (lambda () (fs/space))) " ++
+    "(command/register! \"gen\" (lambda () (fs/generation))) " ++
     "(command/register! \"undo\" (lambda () (buffer/undo!))) " ++
     "(command/register! \"forget-undo\" (lambda () (buffer/forget-undo!)))").*;
 
@@ -40,6 +43,48 @@ const status_4 linksection(scheme.data_section) = "Command too long; cancel or e
 const status_5 linksection(scheme.data_section) = "Read-only system buffer".*;
 const status_6 linksection(scheme.data_section) = "Running Scheme (Ctrl-C to cancel)".*;
 const status_7 linksection(scheme.data_section) = "Cancelling Scheme...".*;
+const repl_prompt_prefix linksection(scheme.data_section) = "> ".*;
+const repl_err_prefix linksection(scheme.data_section) = "! ".*;
+const repl_newline linksection(scheme.data_section) = "\n".*;
+const repl_help_text linksection(scheme.data_section) = "# Scheme式: (+ 1 2), (define x 10), (fs/list), (fs/space), (view/get 'size)\n# コマンド: help, ls, space, gen, mem, tasks, log, wifi, doc, save, clear, reset, home, edit, files\n".*;
+const repl_reset_msg linksection(scheme.data_section) = "# Scheme VM をリセットしました\n".*;
+const repl_cancelled_msg linksection(scheme.data_section) = "! Cancelled\n".*;
+const repl_save_no_name_msg linksection(scheme.data_section) = "! 文書名が未設定です: (buffer/save! \"name\") または files で保存\n".*;
+const repl_saved_msg linksection(scheme.data_section) = "# 保存しました\n".*;
+const repl_save_err_msg linksection(scheme.data_section) = "! Storage error\n".*;
+const repl_cmd_help linksection(scheme.data_section) = "help".*;
+const repl_cmd_qmark linksection(scheme.data_section) = "?".*;
+const repl_cmd_clear linksection(scheme.data_section) = "clear".*;
+const repl_cmd_cls linksection(scheme.data_section) = "cls".*;
+const repl_cmd_home linksection(scheme.data_section) = "home".*;
+const repl_cmd_edit linksection(scheme.data_section) = "edit".*;
+const repl_cmd_files linksection(scheme.data_section) = "files".*;
+const repl_cmd_doc linksection(scheme.data_section) = "doc".*;
+const repl_cmd_wifi linksection(scheme.data_section) = "wifi".*;
+const repl_cmd_reset linksection(scheme.data_section) = "reset".*;
+const repl_cmd_save linksection(scheme.data_section) = "save".*;
+const repl_cmd_repl linksection(scheme.data_section) = "repl".*;
+const repl_cmd_console linksection(scheme.data_section) = "console".*;
+const repl_cmd_mem linksection(scheme.data_section) = "mem".*;
+const repl_cmd_tasks linksection(scheme.data_section) = "tasks".*;
+const repl_cmd_log linksection(scheme.data_section) = "log".*;
+const repl_cmd_ls linksection(scheme.data_section) = "ls".*;
+const repl_cmd_space linksection(scheme.data_section) = "space".*;
+const repl_doc_prefix linksection(scheme.data_section) = "# doc: ".*;
+const repl_doc_scratch linksection(scheme.data_section) = "*scratch*".*;
+const repl_doc_open_paren linksection(scheme.data_section) = " (".*;
+const repl_doc_bytes_suffix linksection(scheme.data_section) = " B)".*;
+const repl_doc_dirty linksection(scheme.data_section) = " *".*;
+const repl_wifi_prefix linksection(scheme.data_section) = "# wifi: ".*;
+const repl_wifi_connected linksection(scheme.data_section) = "connected".*;
+const repl_wifi_connecting linksection(scheme.data_section) = "connecting".*;
+const repl_wifi_failed linksection(scheme.data_section) = "failed".*;
+const repl_wifi_disconnected linksection(scheme.data_section) = "disconnected".*;
+const repl_wifi_unavailable linksection(scheme.data_section) = "unavailable".*;
+const repl_wifi_ip_prefix linksection(scheme.data_section) = " ip=".*;
+const repl_wifi_dot linksection(scheme.data_section) = ".".*;
+const repl_wifi_jst_prefix linksection(scheme.data_section) = " jst=".*;
+const repl_wifi_space linksection(scheme.data_section) = " ".*;
 
 pub const LearningSession = @import("learning_session.zig").Session;
 /// CPU0-only terminal attachment. The producer keeps the cells and context
@@ -149,6 +194,16 @@ pub const Model = struct {
     file_arg_len: u8,
     saved_doc_revision: u32,
     touch_map: @import("render_protocol.zig").TouchMap,
+    repl_log: [4096]u8,
+    repl_len: u16,
+    repl_input: [256]u8,
+    repl_input_len: u16,
+    repl_history: [16][128]u8,
+    repl_history_lens: [16]u8,
+    repl_history_count: u8,
+    repl_history_cursor: u8,
+    repl_awaiting_result: bool,
+    repl_awaiting_system: bool,
 
     pub fn initInPlace(self: *Model) linksection(scheme.code_section) void {
         @memset(std.mem.asBytes(self), 0);
@@ -500,10 +555,18 @@ pub const Model = struct {
             .save => {
                 if (!scheme.storage.validFileName(name)) {
                     self.nav.file_notice = .invalid_name;
+                    if (self.repl_awaiting_result) {
+                        self.repl_awaiting_result = false;
+                        self.replAppend(&repl_save_err_msg);
+                    }
                     return;
                 }
                 if (self.saveDocument(name)) |_| {
                     self.nav.file_notice = .saved;
+                    if (self.repl_awaiting_result) {
+                        self.repl_awaiting_result = false;
+                        self.replAppend(&repl_saved_msg);
+                    }
                     if (self.storage_client.list(&listed)) |n| {
                         self.updateFileList(&listed, n);
                     } else |err| {
@@ -511,6 +574,10 @@ pub const Model = struct {
                     }
                 } else |err| {
                     self.nav.file_notice = mapStorageError(err);
+                    if (self.repl_awaiting_result) {
+                        self.repl_awaiting_result = false;
+                        self.replAppend(&repl_save_err_msg);
+                    }
                 }
             },
             .remove => {
@@ -551,6 +618,249 @@ pub const Model = struct {
         self.nav.file_notice = .created;
         self.nav.screen = .document;
         self.changed();
+    }
+    inline fn replAppend(self: *Model, bytes: []const u8) void {
+        if (bytes.len == 0) return;
+        const cap = self.repl_log.len;
+        if (bytes.len >= cap) {
+            var start = bytes.len - cap;
+            if (std.mem.indexOfScalar(u8, bytes[start..], '\n')) |nl| {
+                start += nl + 1;
+            } else {
+                while (start < bytes.len and (bytes[start] & 0xc0) == 0x80) : (start += 1) {}
+            }
+            const keep = bytes[start..];
+            @memcpy(self.repl_log[0..keep.len], keep);
+            self.repl_len = @intCast(keep.len);
+            return;
+        }
+        if (@as(usize, self.repl_len) + bytes.len > cap) {
+            const need = @as(usize, self.repl_len) + bytes.len - cap;
+            var drop = need;
+            if (std.mem.indexOfScalar(u8, self.repl_log[need..self.repl_len], '\n')) |nl| {
+                drop = need + nl + 1;
+            } else {
+                while (drop < self.repl_len and (self.repl_log[drop] & 0xc0) == 0x80) : (drop += 1) {}
+            }
+            const rem = @as(usize, self.repl_len) - drop;
+            std.mem.copyForwards(u8, self.repl_log[0..rem], self.repl_log[drop..self.repl_len]);
+            self.repl_len = @intCast(rem);
+        }
+        @memcpy(self.repl_log[self.repl_len..][0..bytes.len], bytes);
+        self.repl_len += @intCast(bytes.len);
+    }
+    inline fn replAppendLine(self: *Model, prefix: []const u8, body: []const u8) void {
+        self.replAppend(prefix);
+        self.replAppend(body);
+        if (body.len == 0 or body[body.len - 1] != '\n') self.replAppend(&repl_newline);
+    }
+    inline fn replPushHistory(self: *Model, line: []const u8) void {
+        if (line.len == 0) return;
+        const copy_len: usize = @min(line.len, self.repl_history[0].len);
+        const clipped = line[0..copy_len];
+        if (self.repl_history_count > 0) {
+            const last_idx = self.repl_history_count - 1;
+            const last_len = self.repl_history_lens[last_idx];
+            if (std.mem.eql(u8, self.repl_history[last_idx][0..last_len], clipped)) {
+                self.repl_history_cursor = self.repl_history_count;
+                return;
+            }
+        }
+        if (self.repl_history_count == self.repl_history.len) {
+            for (1..self.repl_history.len) |i| {
+                self.repl_history[i - 1] = self.repl_history[i];
+                self.repl_history_lens[i - 1] = self.repl_history_lens[i];
+            }
+            self.repl_history_count -= 1;
+        }
+        const slot = self.repl_history_count;
+        @memset(&self.repl_history[slot], 0);
+        @memcpy(self.repl_history[slot][0..copy_len], clipped);
+        self.repl_history_lens[slot] = @intCast(copy_len);
+        self.repl_history_count += 1;
+        self.repl_history_cursor = self.repl_history_count;
+    }
+    inline fn replLoadHistory(self: *Model, up: bool) void {
+        if (self.repl_history_count == 0) return;
+        if (up) {
+            if (self.repl_history_cursor > 0) self.repl_history_cursor -= 1;
+            const len = self.repl_history_lens[self.repl_history_cursor];
+            @memcpy(self.repl_input[0..len], self.repl_history[self.repl_history_cursor][0..len]);
+            self.repl_input_len = len;
+        } else {
+            if (self.repl_history_cursor + 1 < self.repl_history_count) {
+                self.repl_history_cursor += 1;
+                const len = self.repl_history_lens[self.repl_history_cursor];
+                @memcpy(self.repl_input[0..len], self.repl_history[self.repl_history_cursor][0..len]);
+                self.repl_input_len = len;
+            } else {
+                self.repl_history_cursor = self.repl_history_count;
+                self.repl_input_len = 0;
+            }
+        }
+    }
+    inline fn replAppendInput(self: *Model, bytes: []const u8) void {
+        if (@as(usize, self.repl_input_len) + bytes.len > self.repl_input.len) return;
+        @memcpy(self.repl_input[self.repl_input_len..][0..bytes.len], bytes);
+        self.repl_input_len += @intCast(bytes.len);
+    }
+    inline fn replAppendU32(self: *Model, value: u32) void {
+        var buf: [10]u8 = undefined;
+        var v = value;
+        var i: usize = buf.len;
+        while (true) {
+            i -= 1;
+            buf[i] = '0' + @as(u8, @intCast(v % 10));
+            v /= 10;
+            if (v == 0) break;
+        }
+        self.replAppend(buf[i..]);
+    }
+    inline fn replFinish(self: *Model, is_error: bool) void {
+        if (!self.repl_awaiting_result) return;
+        self.repl_awaiting_result = false;
+        if (!is_error and self.repl_awaiting_system) return;
+        if (is_error) {
+            self.replAppendLine(&repl_err_prefix, self.reply[0..self.reply_length]);
+        } else {
+            self.replAppendLine("", self.reply[0..self.reply_length]);
+        }
+    }
+    pub inline fn finishSystemCapture(self: *Model) void {
+        if (!self.repl_awaiting_system) return;
+        self.repl_awaiting_system = false;
+        self.repl_awaiting_result = false;
+        const snap = self.snapshot.slice();
+        var tail = snap;
+        if (tail.len > 1536) {
+            const cut = tail.len - 1536;
+            if (std.mem.indexOfScalar(u8, tail[cut..], '\n')) |nl| {
+                tail = tail[cut + nl + 1 ..];
+            } else {
+                tail = tail[cut..];
+            }
+        }
+        if (tail.len > 0) {
+            self.replAppend(tail);
+            if (tail[tail.len - 1] != '\n') self.replAppend(&repl_newline);
+        }
+        self.changed();
+    }
+    inline fn replRunSource(self: *Model, raw: []const u8) void {
+        const trimmed = std.mem.trim(u8, raw, &repl_wifi_space);
+        if (trimmed.len == 0) return;
+        self.replAppendLine(&repl_prompt_prefix, trimmed);
+        self.replPushHistory(trimmed);
+        self.nav.repl_scroll = 0;
+        if (std.mem.eql(u8, trimmed, &repl_cmd_help) or std.mem.eql(u8, trimmed, &repl_cmd_qmark)) {
+            self.replAppend(&repl_help_text);
+            return;
+        }
+        if (std.mem.eql(u8, trimmed, &repl_cmd_clear) or std.mem.eql(u8, trimmed, &repl_cmd_cls)) {
+            self.repl_len = 0;
+            self.nav.repl_scroll = 0;
+            return;
+        }
+        if (std.mem.eql(u8, trimmed, &repl_cmd_home)) {
+            self.nav.home();
+            return;
+        }
+        if (std.mem.eql(u8, trimmed, &repl_cmd_edit)) {
+            self.nav.screen = .document;
+            self.mode = .edit;
+            return;
+        }
+        if (std.mem.eql(u8, trimmed, &repl_cmd_files)) {
+            self.nav.screen = .files;
+            self.nav.file_delete_confirm = false;
+            self.nav.file_input_active = false;
+            self.nav.file_input_invalid = false;
+            self.nav.file_notice = .none;
+            self.requestFileAction(.list, "");
+            return;
+        }
+        if (std.mem.eql(u8, trimmed, &repl_cmd_doc)) {
+            self.replAppend(&repl_doc_prefix);
+            self.replAppend(if (self.nav.doc_name_len > 0) self.nav.docNameSlice() else &repl_doc_scratch);
+            self.replAppend(&repl_doc_open_paren);
+            self.replAppendU32(self.doc.len);
+            self.replAppend(&repl_doc_bytes_suffix);
+            if (self.nav.doc_dirty) self.replAppend(&repl_doc_dirty);
+            self.replAppend(&repl_newline);
+            return;
+        }
+        if (std.mem.eql(u8, trimmed, &repl_cmd_wifi)) {
+            self.replAppend(&repl_wifi_prefix);
+            const state_str: []const u8 = switch (self.nav.wifi_status) {
+                .connected => &repl_wifi_connected,
+                .connecting => &repl_wifi_connecting,
+                .failed => &repl_wifi_failed,
+                .disconnected => &repl_wifi_disconnected,
+                .unavailable => &repl_wifi_unavailable,
+            };
+            self.replAppend(state_str);
+            if (self.nav.wifi_ssid_len > 0) {
+                self.replAppend(&repl_wifi_space);
+                self.replAppend(self.nav.wifi_ssid[0..self.nav.wifi_ssid_len]);
+            }
+            if (self.nav.wifi_ip != 0) {
+                self.replAppend(&repl_wifi_ip_prefix);
+                self.replAppendU32(self.nav.wifi_ip >> 24);
+                self.replAppend(&repl_wifi_dot);
+                self.replAppendU32((self.nav.wifi_ip >> 16) & 255);
+                self.replAppend(&repl_wifi_dot);
+                self.replAppendU32((self.nav.wifi_ip >> 8) & 255);
+                self.replAppend(&repl_wifi_dot);
+                self.replAppendU32(self.nav.wifi_ip & 255);
+            }
+            if (self.nav.rtc_valid) {
+                const jst = navigation.utcToJst(self.nav.rtc_year, self.nav.rtc_month, self.nav.rtc_day, self.nav.rtc_hour, self.nav.rtc_minute);
+                self.replAppend(&repl_wifi_jst_prefix);
+                const cbuf = [_]u8{
+                    '0' + @as(u8, @intCast((jst.year / 1000) % 10)),
+                    '0' + @as(u8, @intCast((jst.year / 100) % 10)),
+                    '0' + @as(u8, @intCast((jst.year / 10) % 10)),
+                    '0' + @as(u8, @intCast(jst.year % 10)),
+                    '-',
+                    '0' + @as(u8, @intCast((jst.month / 10) % 10)),
+                    '0' + @as(u8, @intCast(jst.month % 10)),
+                    '-',
+                    '0' + @as(u8, @intCast((jst.day / 10) % 10)),
+                    '0' + @as(u8, @intCast(jst.day % 10)),
+                    ' ',
+                    '0' + @as(u8, @intCast((jst.hour / 10) % 10)),
+                    '0' + @as(u8, @intCast(jst.hour % 10)),
+                    ':',
+                    '0' + @as(u8, @intCast((jst.minute / 10) % 10)),
+                    '0' + @as(u8, @intCast(jst.minute % 10)),
+                };
+                self.replAppend(&cbuf);
+            }
+            self.replAppend(&repl_newline);
+            return;
+        }
+        if (std.mem.eql(u8, trimmed, &repl_cmd_reset)) {
+            self.resetScheme();
+            if (self.status == .scheme_error) {
+                self.replAppendLine(&repl_err_prefix, self.reply[0..self.reply_length]);
+            } else {
+                self.replAppend(&repl_reset_msg);
+            }
+            return;
+        }
+        if (std.mem.eql(u8, trimmed, &repl_cmd_save)) {
+            if (self.nav.doc_name_len > 0) {
+                self.repl_awaiting_result = true;
+                self.requestFileAction(.save, self.nav.docNameSlice());
+            } else {
+                self.replAppend(&repl_save_no_name_msg);
+            }
+            return;
+        }
+        const first = trimmed[0];
+        const is_expr = first == '(' or first == '\'' or first == '`' or first == ',' or first == '"' or first == '#' or (first >= '0' and first <= '9') or (first == '-' and trimmed.len > 1 and trimmed[1] >= '0' and trimmed[1] <= '9');
+        self.repl_awaiting_result = true;
+        self.evaluate(trimmed, !is_expr);
     }
     /// Only a public failure category enters the render model; no peer data,
     /// credentials or raw backend error text are retained here.
@@ -1119,6 +1429,57 @@ pub const Model = struct {
             }
             return;
         }
+        if (self.nav.screen == .console) {
+            switch (key) {
+                .escape => {
+                    self.nav.home();
+                    self.changed();
+                },
+                .cancel => {
+                    if (self.repl_input_len > 0) {
+                        self.repl_input_len = 0;
+                    } else {
+                        self.nav.home();
+                    }
+                    self.changed();
+                },
+                .clear => {
+                    self.repl_len = 0;
+                    self.nav.repl_scroll = 0;
+                    self.changed();
+                },
+                .backspace => {
+                    self.repl_input_len = @intCast(document.prevClusterStart(self.repl_input[0..self.repl_input_len], self.repl_input_len) catch 0);
+                    self.repl_history_cursor = self.repl_history_count;
+                    self.changed();
+                },
+                .up => {
+                    self.replLoadHistory(true);
+                    self.changed();
+                },
+                .down => {
+                    self.replLoadHistory(false);
+                    self.changed();
+                },
+                .text => |byte| {
+                    if (byte >= 0x20 and byte < 0x7f) {
+                        self.replAppendInput(&.{byte});
+                        self.repl_history_cursor = self.repl_history_count;
+                        self.changed();
+                    }
+                },
+                .enter => {
+                    var cmd_buf: [256]u8 = undefined;
+                    const cmd_len = self.repl_input_len;
+                    @memcpy(cmd_buf[0..cmd_len], self.repl_input[0..cmd_len]);
+                    self.repl_input_len = 0;
+                    self.replRunSource(cmd_buf[0..cmd_len]);
+                    self.changed();
+                },
+                else => {},
+            }
+            return;
+        }
         if (self.nav.screen != .document) {
             if (self.nav.screen == .card_view and key == .enter) {
                 var insert_buf: [256]u8 = undefined;
@@ -1200,6 +1561,8 @@ pub const Model = struct {
                             self.requestFileAction(.list, "");
                             self.beginSaveAs();
                         }
+                    } else if (std.mem.eql(u8, text, &repl_cmd_repl) or std.mem.eql(u8, text, &repl_cmd_console)) {
+                        self.nav.screen = .console;
                     } else if (std.mem.eql(u8, text, "new")) self.newDocument() else if (std.mem.eql(u8, text, "ime")) {
                         self.ime.mode = if (self.ime.mode == .direct) .hiragana else .direct;
                     } else if (std.mem.eql(u8, text, "help")) self.mode = .help else if (std.mem.eql(u8, text, "reset-scheme")) self.resetScheme() else if (std.mem.eql(u8, text, "eval-buffer")) self.evaluate(self.doc.slice(), false) else if (text.len != 0) self.evaluate(text, text[0] != '(' and text[0] != '\'' and text[0] != '`' and text[0] != ',');
@@ -1255,6 +1618,7 @@ pub const Model = struct {
     fn softKeyboardContext(self: *const Model) u8 {
         if (self.private_input != null) return 6;
         if (self.terminal != null) return 5;
+        if (self.nav.screen == .console) return 8;
         if (self.nav.screen == .files and self.nav.file_input_active) return 7;
         if (self.nav.screen == .exercise and self.portrait_touch and self.learning != null) {
             return if (self.learning.?.editing_notes) 4 else 3;
@@ -1505,6 +1869,81 @@ pub const Model = struct {
             }
             return;
         }
+        if (self.nav.screen == .console) {
+            const view_h: u32 = if (self.portrait_touch) 1280 else 720;
+            if (y < 56) {
+                if (self.portrait_touch) {
+                    if (x >= 630) {
+                        self.nav.home();
+                    } else if (x >= 540) {
+                        self.repl_len = 0;
+                        self.nav.repl_scroll = 0;
+                    } else if (x >= 450) {
+                        self.replLoadHistory(false);
+                    } else if (x >= 360) {
+                        self.replLoadHistory(true);
+                    }
+                } else {
+                    if (x >= 1170) {
+                        self.nav.home();
+                    } else if (x >= 1060) {
+                        self.repl_len = 0;
+                        self.nav.repl_scroll = 0;
+                    } else if (x >= 950) {
+                        self.replLoadHistory(false);
+                    } else if (x >= 840) {
+                        self.replLoadHistory(true);
+                    }
+                }
+                self.changed();
+                return;
+            }
+            const chip_slot: ?usize = if (self.portrait_touch) blk: {
+                if (x < 24 or x >= 696) break :blk null;
+                const col: usize = @min(3, (x - 24) / 168);
+                if (y >= 60 and y < 100) break :blk col;
+                if (y >= 102 and y < 142) break :blk 4 + col;
+                break :blk null;
+            } else blk: {
+                if (y >= 60 and y < 102 and x >= 24 and x < 1256) break :blk @min(7, (x - 24) / 154);
+                break :blk null;
+            };
+            if (chip_slot) |slot| {
+                const chip_cmd: []const u8 = switch (slot) {
+                    0 => &repl_cmd_help,
+                    1 => &repl_cmd_ls,
+                    2 => &repl_cmd_space,
+                    3 => &repl_cmd_mem,
+                    4 => &repl_cmd_tasks,
+                    5 => &repl_cmd_log,
+                    6 => &repl_cmd_wifi,
+                    else => &repl_cmd_doc,
+                };
+                self.replRunSource(chip_cmd);
+                self.changed();
+                return;
+            }
+            const bottom_limit: u32 = if (self.softKeyboardVisible()) view_h - soft_keyboard.geometry(self.touchOrientation()).keyboardHeight() else view_h - 72;
+            const prompt_y: u32 = bottom_limit -| 50;
+            const transcript_top: u32 = if (self.portrait_touch) 148 else 106;
+            if (y >= transcript_top and y < prompt_y) {
+                const mid = transcript_top + (prompt_y - transcript_top) / 2;
+                if (y < mid) {
+                    self.nav.repl_scroll +|= 3;
+                } else {
+                    self.nav.repl_scroll -|= 3;
+                }
+                self.changed();
+                return;
+            }
+            if (!self.softKeyboardVisible() and y >= bottom_limit) {
+                if (x < (if (self.portrait_touch) @as(u32, 120) else 200)) {
+                    self.nav.home();
+                    self.changed();
+                }
+            }
+            return;
+        }
         if (self.nav.screen == .wifi and self.private_input == null) {
             if (y >= 215 and y < 275) {
                 const width: u32 = if (self.portrait_touch) 720 else 1280;
@@ -1621,6 +2060,7 @@ pub const Model = struct {
         @memcpy(self.reply[0..text.len], text);
         self.reply_length = text.len;
         self.status = if (err == error.UnknownCommand) .unknown_command else .scheme_error;
+        self.replFinish(true);
     }
     pub fn evaluationStackUnavailable(self: *Model) linksection(scheme.code_section) void {
         const text = "Evaluation stack unavailable";
@@ -1660,12 +2100,23 @@ pub const Model = struct {
         _ = self.doc.beginUndoGroup();
         defer self.doc.endUndoGroup();
         self.changed();
-        const reply = (if (named) self.vm.runCommand(source, self, &self.reply) else self.vm.evaluate(source, self, &self.reply)) catch |err| {
+        const result: scheme.Error![]const u8 = if (named) blk: {
+            if (self.repl_awaiting_result) {
+                const r = self.vm.runCommand(source, self, &self.reply);
+                break :blk r catch |err| if (err == error.UnknownCommand)
+                    self.vm.evaluate(source, self, &self.reply)
+                else
+                    err;
+            }
+            break :blk self.vm.runCommand(source, self, &self.reply);
+        } else self.vm.evaluate(source, self, &self.reply);
+        const reply = result catch |err| {
             self.schemeError(err);
             return;
         };
         self.reply_length = reply.len;
         self.status = .scheme_result;
+        self.replFinish(false);
     }
     pub fn cameraCapture(self: *Model) linksection(scheme.code_section) scheme.Error!i32 {
         return self.camera.capture();
@@ -1758,7 +2209,11 @@ pub const Model = struct {
             .memory => .memory,
             .tasks => .tasks,
         };
-        self.mode = .system;
+        if (self.nav.screen == .console) {
+            self.repl_awaiting_system = true;
+        } else {
+            self.mode = .system;
+        }
     }
     pub fn takeSystemRequest(self: *Model) system.Request {
         const request = self.request;
@@ -1835,6 +2290,10 @@ pub const Model = struct {
                     } else {
                         self.nav.file_input_invalid = true;
                     }
+                    self.changed();
+                } else if (self.nav.screen == .console) {
+                    self.replAppendInput(text);
+                    self.repl_history_cursor = self.repl_history_count;
                     self.changed();
                 } else if (self.mode == .edit) self.insert(text) else if (self.mode == .command) {
                     self.appendCommand(text);
@@ -3123,6 +3582,10 @@ const ScratchDispatch = struct {
         self.model = null;
         model.reply_length = 0;
         model.status = .none;
+        if (model.repl_awaiting_result) {
+            model.repl_awaiting_result = false;
+            model.replAppend(&repl_cancelled_msg);
+        }
         model.changed();
     }
     fn poll(self: *@This(), ticket: Ticket, quantum: usize) linksection(scheme.code_section) Error!bool {
@@ -3142,6 +3605,10 @@ const ScratchDispatch = struct {
             self.model = null;
             model.reply_length = 0;
             model.status = .none;
+            if (model.repl_awaiting_result) {
+                model.repl_awaiting_result = false;
+                model.replAppend(&repl_cancelled_msg);
+            }
             model.changed();
             return true;
         }
@@ -3149,6 +3616,7 @@ const ScratchDispatch = struct {
             @memcpy(model.reply[0..value.len], value);
             model.reply_length = value.len;
             model.status = .scheme_result;
+            model.replFinish(false);
             model.changed();
             self.current = 0;
             self.authority = null;
@@ -3581,4 +4049,119 @@ test "one-action IME toggle, numbered candidate selection, touch caret, and stat
     model.touchNow(150, 140); // Row 1 (2nd candidate)
     try std.testing.expect(!model.standard_input.active);
     try std.testing.expect(model.doc.slice().len > 5);
+}
+
+test "console REPL evaluates Scheme, navigates history, runs quick commands, and captures system snapshots" {
+    const FakeStorage = struct {
+        fn call(_: ?*anyopaque, request: scheme.storage.Request, output: []u8) scheme.storage.Error![]const u8 {
+            const reply: []const u8 = switch (request.operation) {
+                .list => "(\"note.txt\")",
+                .space => "(4194304 3145728 2097152 16384)",
+                .generation => "42",
+                else => "#t",
+            };
+            @memcpy(output[0..reply.len], reply);
+            return output[0..reply.len];
+        }
+    };
+    var fake_ctx: u8 = 0;
+    var model: Model = undefined;
+    model.initInPlace();
+    model.storage_client = .{ .provider = .{ .context = &fake_ctx, .call = FakeStorage.call } };
+    model.insert("draft body");
+    model.nav.home();
+
+    // Open console from Home with 'c' and check soft keyboard context.
+    model.handle(.{ .text = 'c' });
+    try std.testing.expectEqual(navigation.Screen.console, model.nav.screen);
+    try std.testing.expectEqual(@as(u8, 8), model.softKeyboardContext());
+    try std.testing.expect(model.softKeyboardVisible());
+
+    // Evaluate Scheme expression.
+    for ("(+ 20 22)") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "> (+ 20 22)\n42\n") != null);
+
+    // Define and read bare variable name (fallback from runCommand UnknownCommand).
+    for ("(define ans 7)") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    for ("ans") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "> ans\n7\n") != null);
+
+    // Registered storage command aliases.
+    for ("ls") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "(\"note.txt\")\n") != null);
+    for ("space") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "(4194304 3145728 2097152 16384)\n") != null);
+    for ("gen") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "> gen\n42\n") != null);
+
+    // Syntax error is prefixed with "! ".
+    for ("(+ 1") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "\n! ") != null);
+
+    // History Up/Down recalls prior lines in order.
+    model.handle(.up);
+    try std.testing.expectEqualStrings("(+ 1", model.repl_input[0..model.repl_input_len]);
+    model.handle(.up);
+    try std.testing.expectEqualStrings("gen", model.repl_input[0..model.repl_input_len]);
+    model.handle(.down);
+    try std.testing.expectEqualStrings("(+ 1", model.repl_input[0..model.repl_input_len]);
+    model.handle(.down);
+    try std.testing.expectEqual(@as(u16, 0), model.repl_input_len);
+
+    // Built-in doc and wifi status commands.
+    for ("doc") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "# doc: *scratch* (10 B) *\n") != null);
+    model.setWifiStatus(.connected, 0xc0a8010a);
+    model.setWifiDetails("HomeAP", true);
+    model.setClock(true, 2026, 12, 30, 3, 45);
+    for ("wifi") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "# wifi: connected HomeAP ip=192.168.1.10 jst=2026-12-30 12:45\n") != null);
+
+    // System snapshot capture stays inside console without switching mode to .system.
+    for ("mem") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expectEqual(Mode.edit, model.mode);
+    try std.testing.expectEqual(navigation.Screen.console, model.nav.screen);
+    try std.testing.expectEqual(system.Request.memory, model.takeSystemRequest());
+    model.snapshot.write("SRAM free=49984\n");
+    model.finishSystemCapture();
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "SRAM free=49984\n") != null);
+    try std.testing.expectEqualStrings("draft body", model.doc.slice());
+
+    // Landscape touch chips, scroll tap, and header buttons.
+    model.setPhysicalKeyboard(true);
+    model.portrait_touch = false;
+    model.touchNow(40, 80); // Chip 0: help
+    try std.testing.expect(std.mem.indexOf(u8, model.repl_log[0..model.repl_len], "# Scheme式:") != null);
+    model.touchNow(500, 150); // Upper transcript: scroll up
+    try std.testing.expectEqual(@as(u16, 3), model.nav.repl_scroll);
+    model.touchNow(500, 500); // Lower transcript: scroll down
+    try std.testing.expectEqual(@as(u16, 0), model.nav.repl_scroll);
+    model.touchNow(1100, 28); // Clear button
+    try std.testing.expectEqual(@as(u16, 0), model.repl_len);
+    model.touchNow(1200, 28); // Home button
+    try std.testing.expectEqual(navigation.Screen.home, model.nav.screen);
+
+    // Open console from document minibuffer with "repl" and "console".
+    model.nav.screen = .document;
+    model.handle(.escape);
+    for ("repl") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expectEqual(navigation.Screen.console, model.nav.screen);
+    model.handle(.escape);
+    try std.testing.expectEqual(navigation.Screen.home, model.nav.screen);
+    model.nav.screen = .document;
+    model.handle(.escape);
+    for ("console") |b| model.handle(.{ .text = b });
+    model.handle(.enter);
+    try std.testing.expectEqual(navigation.Screen.console, model.nav.screen);
 }

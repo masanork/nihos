@@ -6,7 +6,7 @@ pub const section = config.section;
 const theme_key linksection(config.data_section) = "theme".*;
 const dark_name linksection(config.data_section) = "dark".*;
 const light_name linksection(config.data_section) = "light".*;
-pub const Screen = enum(u8) { document, home, chapters, reading, settings, credits, examples, exercise, card_view, certification, ssh, wifi, files };
+pub const Screen = enum(u8) { document, home, chapters, reading, settings, credits, examples, exercise, card_view, certification, ssh, wifi, files, console };
 pub const FileListState = enum(u8) { idle, ready, unavailable, failed };
 pub const FileNotice = enum(u8) { none, saved, loaded, deleted, created, unavailable, full, not_found, invalid_name, busy, failed };
 pub const FileEntry = struct {
@@ -143,6 +143,8 @@ pub const State = struct {
     file_input_invalid: bool = false,
     file_input: [47]u8 = @splat(0),
     file_input_len: u8 = 0,
+    repl_scroll: u16 = 0,
+    repl_running: bool = false,
     can_try: bool = false,
     card: CardViewData = .{},
 
@@ -219,6 +221,7 @@ pub const State = struct {
                 .text => |byte| switch (byte) {
                     'n', 'N' => self.screen = .document,
                     'f', 'F' => self.screen = .files,
+                    'c', 'C' => self.screen = .console,
                     '1'...'4' => self.open(byte - '1'),
                     's', 'S' => {
                         self.return_screen = .home;
@@ -309,7 +312,7 @@ pub const State = struct {
                 .enter => self.screen = .document,
                 else => {},
             },
-            .ssh, .wifi => {},
+            .ssh, .wifi, .console => {},
         }
         view.style.ruby_px = @max(8, view.style.body_px / 2);
     }
@@ -355,9 +358,15 @@ pub const State = struct {
     pub const files_books_portrait_width: u32 = 648;
     pub const files_books_portrait_pitch: u32 = 88;
     pub const files_books_portrait_height: u32 = 80;
+    pub const home_console_landscape_x: u32 = 920;
+    pub const home_console_portrait_x: u32 = 400;
 
     /// Handles only the portrait Home screen until the other scenes are adapted.
     pub fn touchPortraitHome(self: *State, x: u32, y: u32) linksection(section) void {
+        if (self.screen == .home and y >= 1208 and x >= home_console_portrait_x) {
+            self.screen = .console;
+            return;
+        }
         if (self.screen != .home or x < portrait_home_x or x >= portrait_home_x + portrait_home_width or y < portrait_home_top) return;
         const offset = y - portrait_home_top;
         const index = offset / portrait_home_pitch;
@@ -424,7 +433,9 @@ pub const State = struct {
     pub fn touch(self: *State, x: u32, y: u32, view: *config.Config) linksection(section) void {
         if (x >= 1280 or y >= 720) return;
         if (y >= 648) {
-            if (x < 200) self.home() else if (self.screen == .chapters) {
+            if (x < 200) self.home() else if (self.screen == .home and x >= home_console_landscape_x) {
+                self.screen = .console;
+            } else if (self.screen == .chapters) {
                 if (x < 480) self.selected_chapter -|= 8 else if (x < 760) self.selected_chapter = @min(self.chapter_count[self.book] - 1, self.selected_chapter + 8);
             } else if (self.screen == .reading) {
                 if (x < 480) {
@@ -489,7 +500,7 @@ pub const State = struct {
             .certification => self.screen = .settings,
             .credits => self.screen = .reading,
             .card_view => self.screen = self.return_screen,
-            .examples, .exercise, .ssh, .wifi => {},
+            .examples, .exercise, .ssh, .wifi, .console => {},
             .document => self.home(),
         }
     }
@@ -662,5 +673,22 @@ test "files screen and built-in books are reachable from home by touch and keybo
     try std.testing.expectEqual(Screen.files, state.screen);
     // Footer home button returns home.
     state.touch(10, 670, &view);
+    try std.testing.expectEqual(Screen.home, state.screen);
+}
+
+test "console REPL is reachable from home by key and footer touch" {
+    var view: config.Config = .{};
+    var state: State = .{};
+    state.home();
+    state.handle(.{ .text = 'c' }, &view);
+    try std.testing.expectEqual(Screen.console, state.screen);
+    state.handle(.escape, &view);
+    try std.testing.expectEqual(Screen.home, state.screen);
+    state.touch(960, 680, &view);
+    try std.testing.expectEqual(Screen.console, state.screen);
+    state.home();
+    state.touchPortraitHome(450, 1240);
+    try std.testing.expectEqual(Screen.console, state.screen);
+    state.handle(.escape, &view);
     try std.testing.expectEqual(Screen.home, state.screen);
 }

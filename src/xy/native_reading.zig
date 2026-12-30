@@ -481,6 +481,173 @@ inline fn filesScreen(instance: *Session, target: anytype, nav: anytype, doc_byt
     }
 }
 
+inline fn consoleScreen(instance: *Session, target: anytype, request: *const protocol.Request, nav: anytype, portrait: bool) !void {
+    const docmod = @import("document.zig");
+    const view_w: i32 = if (portrait) 720 else 1280;
+    const view_h: i32 = if (portrait) 1280 else 720;
+    _ = target.fillRect(0, 0, @intCast(view_w), 56, 0x2147);
+    if (portrait) {
+        try label(instance, target, 24, 16, "xy REPL", 24, 0xffff);
+        const btns = [_]struct { x: i32, w: u32, text: []const u8 }{
+            .{ .x = 360, .w = 84, .text = "▲" },
+            .{ .x = 450, .w = 84, .text = "▼" },
+            .{ .x = 540, .w = 84, .text = "Clr" },
+            .{ .x = 630, .w = 82, .text = "Home" },
+        };
+        for (btns) |btn| {
+            _ = target.fillRect(btn.x, 8, btn.w, 40, 0x31a9);
+            try label(instance, target, btn.x + 12, 18, btn.text, 20, 0xffff);
+        }
+    } else {
+        try label(instance, target, 24, 14, "xy コンソール / Scheme REPL", 24, 0xffff);
+        const btns = [_]struct { x: i32, w: u32, text: []const u8 }{
+            .{ .x = 840, .w = 104, .text = "▲ 履歴" },
+            .{ .x = 950, .w = 104, .text = "▼ 履歴" },
+            .{ .x = 1060, .w = 104, .text = "Clear" },
+            .{ .x = 1170, .w = 100, .text = "Home" },
+        };
+        for (btns) |btn| {
+            _ = target.fillRect(btn.x, 8, btn.w, 40, 0x31a9);
+            try label(instance, target, btn.x + 12, 18, btn.text, 20, 0xffff);
+        }
+    }
+
+    const chips = [_][]const u8{ "help", "ls", "space", "mem", "tasks", "log", "wifi", "doc" };
+    if (portrait) {
+        for (chips, 0..) |chip, i| {
+            const row: i32 = @intCast(i / 4);
+            const col: i32 = @intCast(i % 4);
+            const cx: i32 = 24 + col * 168;
+            const cy: i32 = 60 + row * 42;
+            _ = target.fillRect(cx, cy, 160, 38, 0xffff);
+            try label(instance, target, cx + 16, cy + 9, chip, 20, 0x2147);
+        }
+    } else {
+        for (chips, 0..) |chip, i| {
+            const cx: i32 = 24 + @as(i32, @intCast(i)) * 154;
+            _ = target.fillRect(cx, 60, 146, 40, 0xffff);
+            try label(instance, target, cx + 16, 70, chip, 20, 0x2147);
+        }
+    }
+
+    const bottom_limit: i32 = if (request.keyboard != 0 and request.reserved_bottom_px > 0)
+        view_h - @as(i32, request.reserved_bottom_px)
+    else
+        view_h - 72;
+    const prompt_h: i32 = 44;
+    const prompt_y: i32 = bottom_limit -| (prompt_h + 6);
+    const transcript_y: i32 = if (portrait) 148 else 106;
+    const transcript_h: i32 = prompt_y -| (transcript_y + 6);
+    const card_w: u32 = @intCast(view_w - 48);
+    if (transcript_h > 0) {
+        _ = target.fillRect(24, transcript_y, card_w, @intCast(transcript_h), 0xffff);
+    }
+
+    const log_bytes = request.text[0..request.text_length];
+    const Line = struct { start: usize, end: usize, color: u16 };
+    var lines: [256]Line = undefined;
+    var line_count: usize = 0;
+    const max_cols: usize = if (portrait) 30 else 58;
+    var pos: usize = 0;
+    var cur_color: u16 = 0x18e3;
+    var at_logical_start = true;
+    while (pos < log_bytes.len and line_count < lines.len) {
+        if (log_bytes[pos] == '\n') {
+            pos += 1;
+            at_logical_start = true;
+            continue;
+        }
+        if (at_logical_start) {
+            cur_color = if (pos + 2 <= log_bytes.len and log_bytes[pos] == '>' and log_bytes[pos + 1] == ' ')
+                0x2147
+            else if (pos + 2 <= log_bytes.len and log_bytes[pos] == '!' and log_bytes[pos + 1] == ' ')
+                0xb104
+            else if (pos + 2 <= log_bytes.len and log_bytes[pos] == '#' and log_bytes[pos + 1] == ' ')
+                0x528a
+            else
+                0x18e3;
+            at_logical_start = false;
+        }
+        const start = pos;
+        var cols: usize = 0;
+        while (pos < log_bytes.len and log_bytes[pos] != '\n' and cols < max_cols) {
+            const next = docmod.nextClusterEnd(log_bytes, pos) catch pos + 1;
+            const step = if (next > pos) next - pos else 1;
+            cols += if (step > 1) 2 else 1;
+            if (cols > max_cols and pos > start) break;
+            pos += step;
+        }
+        if (pos == start and pos < log_bytes.len) pos += 1;
+        lines[line_count] = .{ .start = start, .end = pos, .color = cur_color };
+        line_count += 1;
+        if (pos < log_bytes.len and log_bytes[pos] == '\n') {
+            pos += 1;
+            at_logical_start = true;
+        }
+    }
+
+    const line_pitch: i32 = 26;
+    const visible_lines: usize = if (transcript_h > 20) @intCast(@divTrunc(transcript_h - 16, line_pitch)) else 0;
+    if (line_count == 0 and visible_lines >= 2) {
+        try label(instance, target, 40, transcript_y + 18, "Scheme 式やコマンドを入力して Enter で実行します。", 20, 0x528a);
+        try label(instance, target, 40, transcript_y + 48, "上のボタンまたは help / ls / mem / wifi を試してください。", 20, 0x528a);
+    } else if (visible_lines > 0) {
+        const max_scroll = line_count -| visible_lines;
+        const clamped_scroll = @min(@as(usize, nav.repl_scroll), max_scroll);
+        nav.repl_scroll = @intCast(clamped_scroll);
+        const end_idx = line_count - clamped_scroll;
+        const start_idx = end_idx -| visible_lines;
+        var row_i: usize = 0;
+        var idx = start_idx;
+        while (idx < end_idx) : ({
+            idx += 1;
+            row_i += 1;
+        }) {
+            const entry = lines[idx];
+            const ly = transcript_y + 10 + @as(i32, @intCast(row_i)) * line_pitch;
+            if (ly + 22 > transcript_y + transcript_h) break;
+            try label(instance, target, 38, ly, log_bytes[entry.start..entry.end], 20, entry.color);
+        }
+    }
+
+    // Prompt input bar.
+    _ = target.fillRect(24, prompt_y, card_w, @intCast(prompt_h), 0x2147);
+    if (nav.repl_running) {
+        try label(instance, target, 38, prompt_y + 11, "xy> [実行中... Ctrl-C で中断]", 20, 0xffff);
+    } else {
+        const raw_input = request.status[0..request.status_length];
+        var pbuf: [264]u8 = undefined;
+        @memcpy(pbuf[0..4], "xy> ");
+        const max_input_chars: usize = if (portrait) 26 else 52;
+        var tail_start: usize = 0;
+        while (tail_start < raw_input.len) {
+            var scan: usize = tail_start;
+            var used_cols: usize = 0;
+            while (scan < raw_input.len) {
+                const next = docmod.nextClusterEnd(raw_input, scan) catch scan + 1;
+                used_cols += if (next - scan > 1) 2 else 1;
+                scan = next;
+            }
+            if (used_cols <= max_input_chars) break;
+            tail_start = docmod.nextClusterEnd(raw_input, tail_start) catch tail_start + 1;
+        }
+        const tail = raw_input[tail_start..];
+        const copy_len = @min(tail.len, pbuf.len - 5);
+        @memcpy(pbuf[4..][0..copy_len], tail[0..copy_len]);
+        pbuf[4 + copy_len] = '_';
+        try label(instance, target, 38, prompt_y + 11, pbuf[0 .. 5 + copy_len], 20, 0xffff);
+    }
+
+    if (request.keyboard == 0) {
+        _ = target.fillRect(0, view_h - 72, @intCast(view_w), 72, 0x2147);
+        if (portrait) {
+            try label(instance, target, 24, view_h - 48, "Home / Esc   ▲▼:履歴   上下タップ:スクロール", 18, 0xffff);
+        } else {
+            try label(instance, target, 24, view_h - 48, "Home / Esc   Enter:実行   ↑↓:履歴   Ctrl-L:消去   本文タップ:スクロール", 20, 0xffff);
+        }
+    }
+}
+
 /// Portrait navigation renders into the panel's native surface.
 pub inline fn renderPortrait(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
     const nav = request.navigation orelse return error.Range;
@@ -489,6 +656,11 @@ pub inline fn renderPortrait(instance: *Session, request: *const protocol.Reques
     nav.chapter_count = try pack.counts();
     _ = target.fillRect(0, 0, 720, 1280, 0xf7bd);
     switch (nav.screen) {
+        .console => {
+            try consoleScreen(instance, target, request, nav, true);
+            if (request.keyboard != 0) try instance.renderKeyboard(request, target);
+            return;
+        },
         .files => try filesScreen(instance, target, nav, request.text_length, request.ruby_count, 36),
         .wifi => try wifiScreen(instance, target, nav, request.private_input, 36),
         .ssh => {
@@ -630,7 +802,9 @@ pub fn renderPortraitHome(instance: *Session, request: *const protocol.Request) 
         try label(instance, target, @intCast(N.portrait_home_x + 28), @intCast(y + 92), hints[i], 20, if (selected) 0xdf1a else 0x528a);
     }
     _ = target.fillRect(0, 1208, 720, 72, 0x2147);
-    try label(instance, target, 36, 1230, "タッチで選択 / 矢印・Enter", 24, 0xffff);
+    try label(instance, target, 24, 1232, "タッチ / 矢印・Enter", 20, 0xffff);
+    _ = target.fillRect(@intCast(N.home_console_portrait_x), 1216, 296, 56, 0x31a9);
+    try label(instance, target, @intCast(N.home_console_portrait_x + 20), 1234, "c  コンソール (REPL)", 20, 0xffff);
 }
 
 pub inline fn render(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
@@ -642,6 +816,10 @@ pub inline fn render(instance: *Session, request: *const protocol.Request, pack:
     const config = request.config.*;
     _ = target.fillRect(0, 0, 1280, 720, 0xf7bd);
     switch (nav.screen) {
+        .console => {
+            try consoleScreen(instance, target, request, nav, false);
+            if (request.keyboard != 0) try instance.renderKeyboard(request, target);
+        },
         .files => {
             try filesScreen(instance, target, nav, request.text_length, request.ruby_count, 48);
             try footer(instance, target, false, false);
@@ -768,7 +946,10 @@ pub inline fn render(instance: *Session, request: *const protocol.Request, pack:
             });
             try label(instance, target, rx + 24, @intCast(N.landscape_home_status_y + 44), status_line, 22, 0x2147);
 
-            try footer(instance, target, false, false);
+            _ = target.fillRect(0, 648, 1280, 72, 0x2147);
+            try label(instance, target, 48, 670, "矢印・Enter / タップで選択", 22, 0xffff);
+            _ = target.fillRect(@intCast(N.home_console_landscape_x), 656, 328, 56, 0x31a9);
+            try label(instance, target, @intCast(N.home_console_landscape_x + 22), 672, "c  コンソール (REPL)", 22, 0xffff);
         },
         .chapters => {
             try label(instance, target, 48, 32, book_titles[nav.book], 32, 0x2147);
