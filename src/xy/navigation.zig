@@ -214,18 +214,34 @@ pub const State = struct {
             .document => {},
             .home => switch (key) {
                 .up, .left => self.home_selection -|= 1,
-                .down, .right => self.home_selection = @min(7, self.home_selection + 1),
+                .down, .right => self.home_selection = @min(2, self.home_selection + 1),
                 .enter => self.activateHome(),
                 .text => |byte| switch (byte) {
                     'n', 'N' => self.screen = .document,
+                    'f', 'F' => self.screen = .files,
                     '1'...'4' => self.open(byte - '1'),
                     's', 'S' => {
                         self.return_screen = .home;
                         self.screen = .settings;
                     },
                     'r', 'R' => self.screen = .reading,
-                    't', 'T' => self.screen = .ssh,
-                    'f', 'F' => self.screen = .files,
+                    else => {},
+                },
+                else => {},
+            },
+            .files => if (!self.file_input_active) switch (key) {
+                .up, .left => self.file_selected -|= 1,
+                .down, .right => {
+                    const total = self.file_count + State.built_in_books;
+                    if (total > 0 and self.file_selected + 1 < total) self.file_selected += 1;
+                },
+                .enter => {
+                    if (self.file_selected >= self.file_count and self.file_selected < self.file_count + State.built_in_books) {
+                        self.open(self.file_selected - self.file_count);
+                    }
+                },
+                .text => |byte| switch (byte) {
+                    '1'...'4' => self.open(byte - '1'),
                     else => {},
                 },
                 else => {},
@@ -292,60 +308,51 @@ pub const State = struct {
                 .enter => self.screen = .document,
                 else => {},
             },
-            .ssh, .wifi, .files => {},
+            .ssh, .wifi => {},
         }
         view.style.ruby_px = @max(8, view.style.body_px / 2);
     }
     fn activateHome(self: *State) linksection(section) void {
         switch (self.home_selection) {
             0 => self.screen = .document,
-            1...4 => self.open(self.home_selection - 1),
-            5 => {
+            1 => self.screen = .files,
+            2 => {
                 self.return_screen = .home;
                 self.screen = .settings;
             },
-            6 => self.screen = .ssh,
-            7 => self.screen = .files,
             else => {},
         }
     }
-    /// Portrait Home cards share this geometry with the portrait renderer.
+    /// Number of built-in read-only books listed inside the Files screen.
+    pub const built_in_books: u8 = 4;
+    /// 3-card Home and unified Files book geometry shared with renderers.
     pub const portrait_home_x: u32 = 36;
     pub const portrait_home_width: u32 = 648;
     pub const portrait_home_top: u32 = 170;
-    pub const portrait_home_pitch: u32 = 156;
-    pub const portrait_home_card_height: u32 = 132;
-    pub const portrait_ssh_top: u32 = 1108;
-    pub const portrait_ssh_height: u32 = 80;
-    pub const portrait_ssh_width: u32 = 316;
-    pub const portrait_files_x: u32 = 368;
-    pub const portrait_files_width: u32 = 316;
-    pub const landscape_files_x: u32 = 48;
-    pub const landscape_files_y: u32 = 566;
-    pub const landscape_files_width: u32 = 568;
-    pub const landscape_files_height: u32 = 64;
-    pub const landscape_ssh_x: u32 = 664;
-    pub const landscape_ssh_y: u32 = 566;
-    pub const landscape_ssh_width: u32 = 568;
-    pub const landscape_ssh_height: u32 = 64;
+    pub const portrait_home_pitch: u32 = 180;
+    pub const portrait_home_card_height: u32 = 152;
+    pub const landscape_home_x: u32 = 48;
+    pub const landscape_home_width: u32 = 1184;
+    pub const landscape_home_top: u32 = 180;
+    pub const landscape_home_pitch: u32 = 148;
+    pub const landscape_home_card_height: u32 = 124;
+    pub const files_books_landscape_x: u32 = 812;
+    pub const files_books_landscape_y: u32 = 258;
+    pub const files_books_landscape_width: u32 = 420;
+    pub const files_books_landscape_pitch: u32 = 68;
+    pub const files_books_landscape_height: u32 = 60;
+    pub const files_books_portrait_x: u32 = 36;
+    pub const files_books_portrait_y: u32 = 774;
+    pub const files_books_portrait_width: u32 = 648;
+    pub const files_books_portrait_pitch: u32 = 88;
+    pub const files_books_portrait_height: u32 = 80;
 
     /// Handles only the portrait Home screen until the other scenes are adapted.
     pub fn touchPortraitHome(self: *State, x: u32, y: u32) linksection(section) void {
         if (self.screen != .home or x < portrait_home_x or x >= portrait_home_x + portrait_home_width or y < portrait_home_top) return;
-        if (y >= portrait_ssh_top and y < portrait_ssh_top + portrait_ssh_height) {
-            if (x < portrait_home_x + portrait_ssh_width) {
-                self.home_selection = 6;
-                return self.activateHome();
-            }
-            if (x >= portrait_files_x and x < portrait_files_x + portrait_files_width) {
-                self.home_selection = 7;
-                return self.activateHome();
-            }
-            return;
-        }
         const offset = y - portrait_home_top;
         const index = offset / portrait_home_pitch;
-        if (index >= 6 or offset % portrait_home_pitch >= portrait_home_card_height) return;
+        if (index >= 3 or offset % portrait_home_pitch >= portrait_home_card_height) return;
         self.home_selection = @intCast(index);
         self.activateHome();
     }
@@ -390,6 +397,13 @@ pub const State = struct {
             .settings => {
                 if (y >= 80 and y < 150) self.screen = .certification else if (y >= 160 and y < 240) self.handle(.{ .text = if (x < 360) '-' else '+' }, view) else if (y >= 260 and y < 340) self.handle(.{ .text = 'v' }, view) else if (y >= 360 and y < 440) self.handle(.{ .text = 'f' }, view) else if (y >= 460 and y < 540) self.handle(.{ .text = 't' }, view) else if (y >= 560 and y < 640) self.screen = self.return_screen else if (y >= 660 and y < 740) self.screen = .wifi;
             },
+            .files => if (!self.file_input_active and x >= files_books_portrait_x and x < files_books_portrait_x + files_books_portrait_width and y >= files_books_portrait_y) {
+                const offset = y - files_books_portrait_y;
+                const index = offset / files_books_portrait_pitch;
+                if (index < built_in_books and offset % files_books_portrait_pitch < files_books_portrait_height) {
+                    self.open(@intCast(index));
+                }
+            },
             .certification => self.screen = .settings,
             .credits => self.screen = .reading,
             .card_view => self.screen = self.return_screen,
@@ -422,21 +436,20 @@ pub const State = struct {
         }
         switch (self.screen) {
             .home => {
-                if (x >= landscape_ssh_x and x < landscape_ssh_x + landscape_ssh_width and y >= landscape_ssh_y and y < landscape_ssh_y + landscape_ssh_height) {
-                    self.home_selection = 6;
-                    return self.activateHome();
-                }
-                if (x >= landscape_files_x and x < landscape_files_x + landscape_files_width and y >= landscape_files_y and y < landscape_files_y + landscape_files_height) {
-                    self.home_selection = 7;
-                    return self.activateHome();
-                }
-                if (y >= 170 and y < 570 and x >= 48 and x < 1232) {
-                    const col: u8 = if (x < 640) 0 else 1;
-                    const row: u8 = @intCast((y - 170) / 130);
-                    if (row < 3) {
-                        self.home_selection = row * 2 + col;
+                if (x >= landscape_home_x and x < landscape_home_x + landscape_home_width and y >= landscape_home_top) {
+                    const offset = y - landscape_home_top;
+                    const index = offset / landscape_home_pitch;
+                    if (index < 3 and offset % landscape_home_pitch < landscape_home_card_height) {
+                        self.home_selection = @intCast(index);
                         self.activateHome();
                     }
+                }
+            },
+            .files => if (!self.file_input_active and x >= files_books_landscape_x and x < files_books_landscape_x + files_books_landscape_width and y >= files_books_landscape_y) {
+                const offset = y - files_books_landscape_y;
+                const index = offset / files_books_landscape_pitch;
+                if (index < built_in_books and offset % files_books_landscape_pitch < files_books_landscape_height) {
+                    self.open(@intCast(index));
                 }
             },
             .chapters => {
@@ -458,7 +471,7 @@ pub const State = struct {
             .certification => self.screen = .settings,
             .credits => self.screen = .reading,
             .card_view => self.screen = self.return_screen,
-            .examples, .exercise, .ssh, .wifi, .files => {},
+            .examples, .exercise, .ssh, .wifi => {},
             .document => self.home(),
         }
     }
@@ -507,44 +520,42 @@ test "device navigation preserves reading position through home and settings" {
     try std.testing.expectEqual(@as(u32, 0), state.offset);
     state.touch(200, 1000, &view); // left reading region
     state.home();
-    state.touch(880, 220, &view); // upper right card
+    state.touch(State.landscape_home_x + 10, State.landscape_home_top + State.landscape_home_pitch + 10, &view); // middle card: files
+    try std.testing.expectEqual(Screen.files, state.screen);
+    state.touch(State.files_books_landscape_x + 10, State.files_books_landscape_y + 10, &view); // first built-in book
+    try std.testing.expectEqual(Screen.reading, state.screen);
     try std.testing.expectEqual(@as(u8, 0), state.book);
 }
 
-test "portrait home cards select every destination and gaps do nothing" {
-    for (0..6) |i| {
+test "portrait home cards select document, files, and settings and gaps do nothing" {
+    const expected = [_]Screen{ .document, .files, .settings };
+    for (expected, 0..) |screen, i| {
         var state = State{};
         state.home();
         state.touchPortraitHome(State.portrait_home_x + 5, State.portrait_home_top + @as(u32, @intCast(i)) * State.portrait_home_pitch + 10);
         try std.testing.expectEqual(@as(u8, @intCast(i)), state.home_selection);
-        try std.testing.expectEqual(if (i == 0) Screen.document else if (i == 5) Screen.settings else Screen.reading, state.screen);
-        if (i > 0 and i < 5) try std.testing.expectEqual(@as(u8, @intCast(i - 1)), state.book);
+        try std.testing.expectEqual(screen, state.screen);
     }
     var state = State{};
     state.home();
     state.touchPortraitHome(State.portrait_home_x, State.portrait_home_top + State.portrait_home_card_height);
+    state.touchPortraitHome(State.portrait_home_x + 5, State.portrait_home_top + 3 * State.portrait_home_pitch + 10);
     state.touchPortraitHome(0, State.portrait_home_top);
     try std.testing.expectEqual(Screen.home, state.screen);
 }
 
-test "SSH entry is reachable from home by touch and keyboard" {
+test "SSH is removed from home menu but direct SSH screen still returns home" {
     var view: config.Config = .{};
     var state: State = .{};
     state.home();
-    state.touchPortraitHome(State.portrait_home_x + 1, State.portrait_ssh_top + 1);
-    try std.testing.expectEqual(Screen.ssh, state.screen);
+    state.handle(.{ .text = 't' }, &view);
+    try std.testing.expectEqual(Screen.home, state.screen);
+    state.home_selection = 2;
+    state.handle(.down, &view);
+    try std.testing.expectEqual(@as(u8, 2), state.home_selection);
+    state.screen = .ssh;
     state.handle(.escape, &view);
     try std.testing.expectEqual(Screen.home, state.screen);
-    state.touch(State.landscape_ssh_x + 1, State.landscape_ssh_y + 1, &view);
-    try std.testing.expectEqual(Screen.ssh, state.screen);
-    state.handle(.escape, &view);
-    state.handle(.{ .text = 't' }, &view);
-    try std.testing.expectEqual(Screen.ssh, state.screen);
-    state.handle(.escape, &view);
-    state.home_selection = 5;
-    state.handle(.down, &view);
-    state.handle(.enter, &view);
-    try std.testing.expectEqual(Screen.ssh, state.screen);
 }
 
 test "certification screen opens from settings and returns" {
@@ -586,24 +597,30 @@ test "utcToJst handles day, month, year, and leap-year rollovers" {
     try std.testing.expectEqual(CalendarTime{ .year = 2026, .month = 5, .day = 1, .hour = 0, .minute = 59 }, utcToJst(2026, 4, 30, 15, 59));
 }
 
-test "files screen is reachable from home by touch and keyboard" {
+test "files screen and built-in books are reachable from home by touch and keyboard" {
     var view: config.Config = .{};
     var state: State = .{};
     state.home();
-    state.touchPortraitHome(State.portrait_files_x + 1, State.portrait_ssh_top + 1);
+    state.touchPortraitHome(State.portrait_home_x + 10, State.portrait_home_top + State.portrait_home_pitch + 10);
     try std.testing.expectEqual(Screen.files, state.screen);
-    state.handle(.escape, &view);
-    try std.testing.expectEqual(Screen.home, state.screen);
-    // Gap between portrait SSH and files buttons does nothing.
-    state.touchPortraitHome(State.portrait_home_x + State.portrait_ssh_width + 4, State.portrait_ssh_top + 1);
-    try std.testing.expectEqual(Screen.home, state.screen);
-    state.touch(State.landscape_files_x + 1, State.landscape_files_y + 1, &view);
+    state.touchPortrait(State.files_books_portrait_x + 10, State.files_books_portrait_y + State.files_books_portrait_pitch + 10, &view);
+    try std.testing.expectEqual(Screen.reading, state.screen);
+    try std.testing.expectEqual(@as(u8, 1), state.book);
+    state.home();
+    state.touch(State.landscape_home_x + 10, State.landscape_home_top + State.landscape_home_pitch + 10, &view);
     try std.testing.expectEqual(Screen.files, state.screen);
-    state.handle(.escape, &view);
+    state.handle(.{ .text = '3' }, &view);
+    try std.testing.expectEqual(Screen.reading, state.screen);
+    try std.testing.expectEqual(@as(u8, 2), state.book);
+    state.home();
     state.handle(.{ .text = 'f' }, &view);
     try std.testing.expectEqual(Screen.files, state.screen);
-    state.handle(.escape, &view);
-    state.home_selection = 6;
+    state.handle(.down, &view);
+    state.handle(.enter, &view);
+    try std.testing.expectEqual(Screen.reading, state.screen);
+    try std.testing.expectEqual(@as(u8, 1), state.book);
+    state.home();
+    state.home_selection = 0;
     state.handle(.down, &view);
     state.handle(.enter, &view);
     try std.testing.expectEqual(Screen.files, state.screen);

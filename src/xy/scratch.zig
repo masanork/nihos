@@ -435,10 +435,11 @@ pub const Model = struct {
             }
         }
         self.nav.file_count = capped;
-        if (capped == 0) {
+        const total = capped + navigation.State.built_in_books;
+        if (total == 0) {
             self.nav.file_selected = 0;
-        } else if (self.nav.file_selected >= capped) {
-            self.nav.file_selected = capped - 1;
+        } else if (self.nav.file_selected >= total) {
+            self.nav.file_selected = total - 1;
         }
         self.nav.file_list_state = .ready;
     }
@@ -945,7 +946,8 @@ pub const Model = struct {
                 },
                 .down, .right => {
                     self.nav.file_delete_confirm = false;
-                    if (self.nav.file_count > 0 and self.nav.file_selected + 1 < self.nav.file_count) {
+                    const total = self.nav.file_count + navigation.State.built_in_books;
+                    if (total > 0 and self.nav.file_selected + 1 < total) {
                         self.nav.file_selected += 1;
                     }
                     self.changed();
@@ -953,17 +955,29 @@ pub const Model = struct {
                 },
                 .enter => {
                     self.nav.file_delete_confirm = false;
-                    if (self.nav.file_count > 0) {
+                    if (self.nav.file_selected < self.nav.file_count) {
                         self.requestFileAction(.load, self.nav.files[self.nav.file_selected].slice());
+                    } else if (self.nav.file_selected < self.nav.file_count + navigation.State.built_in_books) {
+                        self.nav.open(self.nav.file_selected - self.nav.file_count);
+                        self.changed();
                     }
                     return;
                 },
                 .text => |byte| switch (byte) {
                     'o', 'O' => {
                         self.nav.file_delete_confirm = false;
-                        if (self.nav.file_count > 0) {
+                        if (self.nav.file_selected < self.nav.file_count) {
                             self.requestFileAction(.load, self.nav.files[self.nav.file_selected].slice());
+                        } else if (self.nav.file_selected < self.nav.file_count + navigation.State.built_in_books) {
+                            self.nav.open(self.nav.file_selected - self.nav.file_count);
+                            self.changed();
                         }
+                        return;
+                    },
+                    '1'...'4' => {
+                        self.nav.file_delete_confirm = false;
+                        self.nav.open(byte - '1');
+                        self.changed();
                         return;
                     },
                     's', 'S' => {
@@ -984,7 +998,7 @@ pub const Model = struct {
                         return;
                     },
                     'd', 'D' => {
-                        if (self.nav.file_count > 0) {
+                        if (self.nav.file_selected < self.nav.file_count) {
                             if (self.nav.file_delete_confirm) {
                                 self.requestFileAction(.remove, self.nav.files[self.nav.file_selected].slice());
                             } else {
@@ -1318,36 +1332,36 @@ pub const Model = struct {
             }
         }
         if (self.nav.screen == .files and !self.nav.file_input_active) {
-            if (y >= 166 and y < 224) {
+            if (y >= 158 and y < 214) {
                 const width: u32 = if (self.portrait_touch) 720 else 1280;
                 const slot = @min(@as(u32, 4), (x * 5) / width);
                 const keys = [5]u8{ 'o', 's', 'a', 'n', 'd' };
                 self.handle(.{ .text = keys[slot] });
                 return;
             }
-            const footer_y: u32 = if (self.portrait_touch) 1208 else 648;
-            if (y >= 248 and y < footer_y) {
-                const idx_opt: ?u8 = if (self.portrait_touch) blk: {
-                    const row = (y - 248) / 54;
-                    break :blk if (row < 16) @intCast(row) else null;
-                } else blk: {
-                    if (x < 48 or x >= 1232) break :blk null;
-                    const row = (y - 248) / 46;
-                    if (row >= 8) break :blk null;
-                    const col: u8 = if (x < 640) 0 else 1;
-                    break :blk col * 8 + @as(u8, @intCast(row));
-                };
-                if (idx_opt) |idx| {
-                    if (idx < self.nav.file_count) {
-                        if (idx == self.nav.file_selected and !self.nav.file_delete_confirm) {
-                            self.handle(.enter);
-                        } else {
-                            self.nav.file_selected = idx;
-                            self.nav.file_delete_confirm = false;
-                            self.changed();
-                        }
-                        return;
+            const idx_opt: ?u8 = if (self.portrait_touch) blk: {
+                if (x < 36 or x >= 684 or y < 260 or y >= 708) break :blk null;
+                const row = (y - 260) / 56;
+                if (row >= 8) break :blk null;
+                const col: u8 = if (x < 352) 0 else if (x >= 368) 1 else break :blk null;
+                break :blk col * 8 + @as(u8, @intCast(row));
+            } else blk: {
+                if (x < 48 or x >= 788 or y < 258 or y >= 610) break :blk null;
+                const row = (y - 258) / 44;
+                if (row >= 8) break :blk null;
+                const col: u8 = if (x < 412) 0 else if (x >= 424) 1 else break :blk null;
+                break :blk col * 8 + @as(u8, @intCast(row));
+            };
+            if (idx_opt) |idx| {
+                if (idx < self.nav.file_count) {
+                    if (idx == self.nav.file_selected and !self.nav.file_delete_confirm) {
+                        self.handle(.enter);
+                    } else {
+                        self.nav.file_selected = idx;
+                        self.nav.file_delete_confirm = false;
+                        self.changed();
                     }
+                    return;
                 }
             }
         }
@@ -3222,7 +3236,7 @@ test "file manager UI lists, saves, loads with ruby, creates new, confirms delet
     model.handle(.{ .text = 'f' });
     try std.testing.expectEqual(navigation.Screen.files, model.nav.screen);
     model.portrait_touch = false;
-    model.touchNow(100, 260); // Row 0 already selected -> opens it.
+    model.touchNow(100, 270); // Row 0 already selected -> opens it.
     try std.testing.expectEqual(navigation.Screen.document, model.nav.screen);
     try std.testing.expectEqualStrings("漢字!", model.doc.slice());
     try std.testing.expectEqual(@as(u32, 1), model.doc.ruby_count);
@@ -3230,9 +3244,37 @@ test "file manager UI lists, saves, loads with ruby, creates new, confirms delet
     try std.testing.expectEqualStrings("note.txt", model.nav.docNameSlice());
     try std.testing.expect(!model.nav.doc_dirty);
 
+    // Built-in books inside files screen: cannot be deleted, open via Enter / shortcut / touch.
+    model.nav.home();
+    model.handle(.{ .text = 'f' });
+    model.handle(.down); // file_count=1 -> index 1 is built-in book 0
+    model.handle(.{ .text = 'd' });
+    try std.testing.expect(!model.nav.file_delete_confirm);
+    model.handle(.enter);
+    try std.testing.expectEqual(navigation.Screen.reading, model.nav.screen);
+    try std.testing.expectEqual(@as(u8, 0), model.nav.book);
+    model.nav.home();
+    model.handle(.{ .text = 'f' });
+    model.handle(.{ .text = '2' });
+    try std.testing.expectEqual(navigation.Screen.reading, model.nav.screen);
+    try std.testing.expectEqual(@as(u8, 1), model.nav.book);
+    model.nav.home();
+    model.handle(.{ .text = 'f' });
+    model.portrait_touch = false;
+    model.touchNow(navigation.State.files_books_landscape_x + 10, navigation.State.files_books_landscape_y + 10);
+    try std.testing.expectEqual(navigation.Screen.reading, model.nav.screen);
+    try std.testing.expectEqual(@as(u8, 0), model.nav.book);
+    model.nav.home();
+    model.handle(.{ .text = 'f' });
+    model.portrait_touch = true;
+    model.touchNow(navigation.State.files_books_portrait_x + 10, navigation.State.files_books_portrait_y + navigation.State.files_books_portrait_pitch + 10);
+    try std.testing.expectEqual(navigation.Screen.reading, model.nav.screen);
+    try std.testing.expectEqual(@as(u8, 1), model.nav.book);
+
     // 2-step delete: first D sets confirm, Escape cancels; D then D removes and clears doc_name.
     model.nav.home();
     model.handle(.{ .text = 'f' });
+    model.nav.file_selected = 0;
     model.handle(.{ .text = 'd' });
     try std.testing.expect(model.nav.file_delete_confirm);
     model.handle(.escape);
@@ -3246,7 +3288,7 @@ test "file manager UI lists, saves, loads with ruby, creates new, confirms delet
 
     // Action bar touch in portrait dispatches 'n' (new).
     model.portrait_touch = true;
-    model.touchNow(500, 190); // Slot 3 of 5 = 'n'
+    model.touchNow(500, 180); // Slot 3 of 5 = 'n'
     try std.testing.expectEqual(navigation.Screen.document, model.nav.screen);
 
     // Unavailable storage surfaces clean error state.
