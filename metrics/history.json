@@ -24611,23 +24611,23 @@
   {
     "schemaVersion": 1,
     "date": "2026-12-31",
-    "measuredAt": "2026-12-31T06:09:48.395785+00:00",
+    "measuredAt": "2026-12-31T13:57:28.581967+00:00",
     "project": "nihos",
-    "commit": "5a49520764adf3e2305d2402b71b15e479184f2c",
+    "commit": "2bac16f558c32f3a5c1d2f565ee058c037df5570",
     "workingTreeDirty": false,
-    "sourceTreeSha256": "e7a91d230ba9077ed98e74ba4f9aebf311c5b04c5c7978bee614850c5db50ca4",
+    "sourceTreeSha256": "660e527288ab314498b4dc44cf1521e0ec3df39eead3f48a9d76c209aaab78c1",
     "code": {
-      "implementation": 96837,
-      "tests": 54947,
-      "tooling": 32821,
+      "implementation": 97692,
+      "tests": 55205,
+      "tooling": 32838,
       "probes": 20484,
       "vendored": 723,
       "generated": 0
     },
     "byLanguage": {
       "Zig": {
-        "implementation": 89079,
-        "tests": 43087,
+        "implementation": 89934,
+        "tests": 43345,
         "tooling": 2035,
         "probes": 6454,
         "vendored": 0,
@@ -24676,7 +24676,7 @@
       "Shell": {
         "implementation": 0,
         "tests": 48,
-        "tooling": 4981,
+        "tooling": 4998,
         "probes": 1840,
         "vendored": 0,
         "generated": 0
@@ -24724,8 +24724,8 @@
         "generated": 0
       },
       "src": {
-        "implementation": 94888,
-        "tests": 43213,
+        "implementation": 95743,
+        "tests": 43471,
         "tooling": 0,
         "probes": 0,
         "vendored": 0,
@@ -24742,7 +24742,7 @@
       "tools": {
         "implementation": 0,
         "tests": 11734,
-        "tooling": 32473,
+        "tooling": 32490,
         "probes": 0,
         "vendored": 0,
         "generated": 0
@@ -25065,6 +25065,7 @@
         "src/net/hosted_udp_socket.zig": "471242db9d0810d25c46ea9cae10747d3377526666e60d83811bb7eda0630fdf",
         "src/net/hosted_udp_socket_test.zig": "d2a1d13dc7d8113b7d574c738a555cc35eb38bc14ad312295a099ebd7fb18687",
         "src/net/hosted_udp_time_integration_test.zig": "9b5fc9ded401e78261283ecf9959eb87467d77901965256ad9f467d1cf9e66d4",
+        "src/net/https_client.zig": "0e87e5f44aa4b1e04f4e5750a990f100f5b9d56b3c087b1c235f06c0917e90ef",
         "src/net/ipv6.zig": "5755746f230d013e9a66863a4c0acd26149a25a0007a398194cf0bff412b1043",
         "src/net/ipv6_test.zig": "9a46416983acfcfe122f4116cbfb5599e4aa694a28bc9c53e3c8424fba0fade5",
         "src/net/long_udp_probe.zig": "50b58d968ee84769e9325a9834416c3020fa2c033f56abc22810a320996bbde5",
@@ -25213,9 +25214,11 @@
         "src/platform/native/xy_render_runtime.zig": "a4d3c6c62d774b9b90282df047ca81f1f32f13573f11c2a55f13079a3c87474a",
         "src/platform/native/xy_scratch_live.zig": "f823c74a7417382a22362d2b8a2b09f00e4edbd5e7d65cf3584b569c2149063d",
         "src/protected_fault_test.zig": "ecb1d37d47991d93d45a8acd3ef435d7512ba01b211b82e4cee1aacb4971d318",
-        "src/root.zig": "cbd76d72c5a42248f4c917697a3842849c438b35823f880e7c58d52fb735fdf7",
+        "src/root.zig": "53b382eb2c5d623836cef3ab7564cb7d82e7cbcab71d7db00b6c00eb9ddea16f",
         "src/security/device_key.zig": "e646dbf981d14a9062b4b5e190731c9536658ce019d44445193f40f4690b7610",
         "src/security/device_key_rv32_probe.zig": "4f293bc77da8ed568c8555e59613879200f0c9225826423e62675f3aca406ad2",
+        "src/security/tls_trust.zig": "27210402775a648a461a199779a94559e960c41ac2118ab3fcbe85a4856c61a2",
+        "src/security/tls_trust_rv32_probe.zig": "2f2c212e812de7872632f72d5aa268dc5372279b2926a36d569a8689f676b025",
         "src/serial/half_duplex.zig": "94eeeb4354f3258ca20bcd692a07a9664bb2da895ca6e32b1b3d5e23ddc13558",
         "src/services/sqld.c": "ec0b6447c245841f487c175ad592cf0aa471f5f4bfedda494551ca13e07a50c1",
         "src/services/sqld_internal.h": "f40487a7648a2c04500956b07a798f5cc3d7a8685640fe42c2aec441cecb0232",
@@ -25356,9 +25359,9 @@
         "src/xy/view_config.zig": "82c0076ac016571019651c8da3686b65a1e8fbb01e86da57ee0f24a14f11ee26"
       },
       "lines": {
-        "covered": 21600,
-        "count": 23201,
-        "percent": 93.09943536916512
+        "covered": 22073,
+        "count": 23680,
+        "percent": 93.21368243243244
       },
       "files": {
         "src/app/animation.zig": {
@@ -25821,6 +25824,10 @@
           "covered": 50,
           "count": 61
         },
+        "src/net/https_client.zig": {
+          "covered": 121,
+          "count": 126
+        },
         "src/net/ipv6.zig": {
           "covered": 289,
           "count": 309
@@ -25868,6 +25875,10 @@
         "src/security/device_key.zig": {
           "covered": 159,
           "count": 159
+        },
+        "src/security/tls_trust.zig": {
+          "covered": 352,
+          "count": 353
         },
         "src/serial/half_duplex.zig": {
           "covered": 131,
@@ -26452,6 +26463,7 @@
         "src/protected_fault_test.zig",
         "src/root.zig",
         "src/security/device_key_rv32_probe.zig",
+        "src/security/tls_trust_rv32_probe.zig",
         "src/services/sqld.c",
         "src/services/sqld_internal.h",
         "src/services/sqld_native_allocator.c",

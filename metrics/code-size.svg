@@ -6,62 +6,62 @@
 <path d="M65 262.0H790" stroke="#eaecf0"/>
 <text x="55" y="266.0" text-anchor="end" font-size="11">0</text>
 <path d="M65 216.0H790" stroke="#eaecf0"/>
-<text x="55" y="220.0" text-anchor="end" font-size="11">50,766</text>
+<text x="55" y="220.0" text-anchor="end" font-size="11">51,077</text>
 <path d="M65 170.0H790" stroke="#eaecf0"/>
-<text x="55" y="174.0" text-anchor="end" font-size="11">101,533</text>
+<text x="55" y="174.0" text-anchor="end" font-size="11">102,154</text>
 <path d="M65 124.0H790" stroke="#eaecf0"/>
-<text x="55" y="128.0" text-anchor="end" font-size="11">152,299</text>
+<text x="55" y="128.0" text-anchor="end" font-size="11">153,231</text>
 <path d="M65 78.0H790" stroke="#eaecf0"/>
-<text x="55" y="82.0" text-anchor="end" font-size="11">203,066</text>
-<rect x="89.6875" y="255.9100241055226" width="40.625" height="6.089975894477396" fill="#2563eb"><title>2026-10-25: implementation 6,721.0</title></rect>
-<rect x="89.6875" y="254.15760431978845" width="40.625" height="1.7524197857341592" fill="#10b981"><title>2026-10-25: tests 1,934.0</title></rect>
-<rect x="89.6875" y="253.0675520952599" width="40.625" height="1.0900522245285387" fill="#f59e0b"><title>2026-10-25: tooling 1,203.0</title></rect>
+<text x="55" y="82.0" text-anchor="end" font-size="11">204,309</text>
+<rect x="89.6875" y="255.94707513392737" width="40.625" height="6.0529248660726305" fill="#2563eb"><title>2026-10-25: implementation 6,721.0</title></rect>
+<rect x="89.6875" y="254.20531695940207" width="40.625" height="1.7417581745252888" fill="#10b981"><title>2026-10-25: tests 1,934.0</title></rect>
+<rect x="89.6875" y="253.12189654370718" width="40.625" height="1.0834204156948926" fill="#f59e0b"><title>2026-10-25: tooling 1,203.0</title></rect>
 <text x="110.0" y="286" text-anchor="middle" font-size="11">2026-10-25</text>
-<rect x="132.35416666666666" y="213.26116450110925" width="40.625" height="48.73883549889075" fill="#2563eb"><title>2026-10-30: implementation 53,789.0</title></rect>
-<rect x="132.35416666666666" y="188.27604393656236" width="40.625" height="24.985120564546904" fill="#10b981"><title>2026-10-30: tests 27,574.0</title></rect>
-<rect x="132.35416666666666" y="172.49973530708075" width="40.625" height="15.776308629481617" fill="#f59e0b"><title>2026-10-30: tooling 17,411.0</title></rect>
-<rect x="175.02083333333331" y="206.05667136958272" width="40.625" height="55.94332863041727" fill="#2563eb"><title>2026-10-31: implementation 61,740.0</title></rect>
-<rect x="175.02083333333331" y="177.66819572994922" width="40.625" height="28.388475639633512" fill="#10b981"><title>2026-10-31: tests 31,330.0</title></rect>
-<rect x="175.02083333333331" y="158.79842218397513" width="40.625" height="18.86977354597408" fill="#f59e0b"><title>2026-10-31: tooling 20,825.0</title></rect>
-<rect x="217.6875" y="194.38323595096165" width="40.625" height="67.61676404903835" fill="#2563eb"><title>2026-11-01: implementation 74,623.0</title></rect>
-<rect x="217.6875" y="160.652326466091" width="40.625" height="33.73090948487064" fill="#10b981"><title>2026-11-01: tests 37,226.0</title></rect>
-<rect x="217.6875" y="138.5685751641712" width="40.625" height="22.083751301919822" fill="#f59e0b"><title>2026-11-01: tooling 24,372.0</title></rect>
-<rect x="260.35416666666663" y="186.85707321036807" width="40.625" height="75.14292678963191" fill="#2563eb"><title>2026-11-02: implementation 82,929.0</title></rect>
-<rect x="260.35416666666663" y="147.59254033796975" width="40.625" height="39.264532872398306" fill="#10b981"><title>2026-11-02: tests 43,333.0</title></rect>
-<rect x="260.35416666666663" y="120.5976643004351" width="40.625" height="26.994876037534684" fill="#f59e0b"><title>2026-11-02: tooling 29,792.0</title></rect>
-<rect x="303.02083333333337" y="185.38736023598298" width="40.625" height="76.61263976401702" fill="#2563eb"><title>2026-11-03: implementation 84,551.0</title></rect>
-<rect x="303.02083333333337" y="144.67757940172015" width="40.625" height="40.70978083426283" fill="#10b981"><title>2026-11-03: tests 44,928.0</title></rect>
-<rect x="303.02083333333337" y="116.87988850888016" width="40.625" height="27.797690892839988" fill="#f59e0b"><title>2026-11-03: tooling 30,678.0</title></rect>
-<rect x="345.6875" y="184.70415210855612" width="40.625" height="77.29584789144388" fill="#2563eb"><title>2026-11-04: implementation 85,305.0</title></rect>
-<rect x="345.6875" y="143.36824817608112" width="40.625" height="41.335903932474984" fill="#10b981"><title>2026-11-04: tests 45,619.0</title></rect>
-<rect x="345.6875" y="115.3820860756751" width="40.625" height="27.986162100406023" fill="#f59e0b"><title>2026-11-04: tooling 30,886.0</title></rect>
-<rect x="388.3541666666667" y="184.7014337738316" width="40.625" height="77.29856622616839" fill="#2563eb"><title>2026-11-05: implementation 85,308.0</title></rect>
-<rect x="388.3541666666667" y="143.3519381677341" width="40.625" height="41.349495606097534" fill="#10b981"><title>2026-11-05: tests 45,634.0</title></rect>
-<rect x="388.3541666666667" y="115.36577606732807" width="40.625" height="27.986162100406023" fill="#f59e0b"><title>2026-11-05: tooling 30,886.0</title></rect>
-<rect x="431.0208333333333" y="184.35620526381882" width="40.625" height="77.64379473618118" fill="#2563eb"><title>2026-11-06: implementation 85,689.0</title></rect>
-<rect x="431.0208333333333" y="142.6415466930621" width="40.625" height="41.71465857075672" fill="#10b981"><title>2026-11-06: tests 46,037.0</title></rect>
-<rect x="431.0208333333333" y="114.36724111185802" width="40.625" height="28.274305581204093" fill="#f59e0b"><title>2026-11-06: tooling 31,204.0</title></rect>
-<rect x="473.6875" y="180.7226978487237" width="40.625" height="81.2773021512763" fill="#2563eb"><title>2026-11-07: implementation 89,699.0</title></rect>
-<rect x="473.6875" y="135.8520526628108" width="40.625" height="44.87064518591291" fill="#10b981"><title>2026-11-07: tests 49,520.0</title></rect>
-<rect x="473.6875" y="107.13647074466124" width="40.625" height="28.715581918149557" fill="#f59e0b"><title>2026-11-07: tooling 31,691.0</title></rect>
-<rect x="516.3541666666667" y="180.7226978487237" width="40.625" height="81.2773021512763" fill="#2563eb"><title>2026-11-08: implementation 89,699.0</title></rect>
-<rect x="516.3541666666667" y="135.64636533532286" width="40.625" height="45.07633251340084" fill="#10b981"><title>2026-11-08: tests 49,747.0</title></rect>
-<rect x="516.3541666666667" y="106.72509608968537" width="40.625" height="28.92126924563749" fill="#f59e0b"><title>2026-11-08: tooling 31,918.0</title></rect>
-<rect x="559.0208333333333" y="179.98059246893246" width="40.625" height="82.01940753106756" fill="#2563eb"><title>2026-11-09: implementation 90,518.0</title></rect>
-<rect x="559.0208333333333" y="133.72993935454326" width="40.625" height="46.250653114389195" fill="#10b981"><title>2026-11-09: tests 51,043.0</title></rect>
-<rect x="559.0208333333333" y="104.66550448008158" width="40.625" height="29.064434874461682" fill="#f59e0b"><title>2026-11-09: tooling 32,076.0</title></rect>
-<rect x="601.6875" y="179.46229664812586" width="40.625" height="82.53770335187414" fill="#2563eb"><title>2026-11-10: implementation 91,090.0</title></rect>
-<rect x="601.6875" y="132.74137162639641" width="40.625" height="46.720925021729435" fill="#10b981"><title>2026-11-10: tests 51,562.0</title></rect>
-<rect x="601.6875" y="103.56820336295434" width="40.625" height="29.173168263442086" fill="#f59e0b"><title>2026-11-10: tooling 32,196.0</title></rect>
-<rect x="644.3541666666666" y="178.23904602209632" width="40.625" height="83.76095397790367" fill="#2563eb"><title>2026-12-29: implementation 92,440.0</title></rect>
-<rect x="644.3541666666666" y="129.97048243054581" width="40.625" height="48.268563591550496" fill="#10b981"><title>2026-12-29: tests 53,270.0</title></rect>
-<rect x="644.3541666666666" y="100.47655066961157" width="40.625" height="29.493931760934277" fill="#f59e0b"><title>2026-12-29: tooling 32,550.0</title></rect>
-<rect x="687.0208333333334" y="175.14286277087936" width="40.625" height="86.85713722912064" fill="#2563eb"><title>2026-12-30: implementation 95,857.0</title></rect>
-<rect x="687.0208333333334" y="125.63926910282646" width="40.625" height="49.50359366805291" fill="#10b981"><title>2026-12-30: tests 54,633.0</title></rect>
-<rect x="687.0208333333334" y="96.0936889821265" width="40.625" height="29.545580120699967" fill="#f59e0b"><title>2026-12-30: tooling 32,607.0</title></rect>
-<rect x="729.6875" y="174.2548734275394" width="40.625" height="87.74512657246059" fill="#2563eb"><title>2026-12-31: implementation 96,837.0</title></rect>
-<rect x="729.6875" y="124.46676072498775" width="40.625" height="49.788112702551636" fill="#10b981"><title>2026-12-31: tests 54,947.0</title></rect>
-<rect x="729.6875" y="94.72727272727276" width="40.625" height="29.739487997715017" fill="#f59e0b"><title>2026-12-31: tooling 32,821.0</title></rect>
+<rect x="132.35416666666666" y="213.55768849558388" width="40.625" height="48.44231150441611" fill="#2563eb"><title>2026-10-30: implementation 53,789.0</title></rect>
+<rect x="132.35416666666666" y="188.7245758252838" width="40.625" height="24.833112670300057" fill="#10b981"><title>2026-10-30: tests 27,574.0</title></rect>
+<rect x="132.35416666666666" y="173.04424926030978" width="40.625" height="15.680326564974045" fill="#f59e0b"><title>2026-10-30: tooling 17,411.0</title></rect>
+<rect x="175.02083333333331" y="206.39702704488556" width="40.625" height="55.60297295511444" fill="#2563eb"><title>2026-10-31: implementation 61,740.0</title></rect>
+<rect x="175.02083333333331" y="178.18126509665532" width="40.625" height="28.21576194823025" fill="#10b981"><title>2026-10-31: tests 31,330.0</title></rect>
+<rect x="175.02083333333331" y="159.42629406020797" width="40.625" height="18.754971036447333" fill="#f59e0b"><title>2026-10-31: tooling 20,825.0</title></rect>
+<rect x="217.6875" y="194.79461206949296" width="40.625" height="67.20538793050704" fill="#2563eb"><title>2026-11-01: implementation 74,623.0</title></rect>
+<rect x="217.6875" y="161.26891930585367" width="40.625" height="33.52569276363929" fill="#10b981"><title>2026-11-01: tests 37,226.0</title></rect>
+<rect x="217.6875" y="139.3195241509776" width="40.625" height="21.94939515487608" fill="#f59e0b"><title>2026-11-01: tooling 24,372.0</title></rect>
+<rect x="260.35416666666663" y="187.31423802729697" width="40.625" height="74.68576197270303" fill="#2563eb"><title>2026-11-02: implementation 82,929.0</title></rect>
+<rect x="260.35416666666663" y="148.2885880910486" width="40.625" height="39.025649936248364" fill="#10b981"><title>2026-11-02: tests 43,333.0</title></rect>
+<rect x="260.35416666666663" y="121.45794717302513" width="40.625" height="26.830640918023477" fill="#f59e0b"><title>2026-11-02: tooling 29,792.0</title></rect>
+<rect x="303.02083333333337" y="185.8534666937499" width="40.625" height="76.14653330625009" fill="#2563eb"><title>2026-11-03: implementation 84,551.0</title></rect>
+<rect x="303.02083333333337" y="145.3913615928853" width="40.625" height="40.46210510086462" fill="#10b981"><title>2026-11-03: tests 44,928.0</title></rect>
+<rect x="303.02083333333337" y="117.76279009439159" width="40.625" height="27.628571498493695" fill="#f59e0b"><title>2026-11-03: tooling 30,678.0</title></rect>
+<rect x="345.6875" y="185.17441516138587" width="40.625" height="76.82558483861415" fill="#2563eb"><title>2026-11-04: implementation 85,305.0</title></rect>
+<rect x="345.6875" y="144.0899962556624" width="40.625" height="41.084418905723446" fill="#10b981"><title>2026-11-04: tests 45,619.0</title></rect>
+<rect x="345.6875" y="116.27410019651657" width="40.625" height="27.815896059145846" fill="#f59e0b"><title>2026-11-04: tooling 30,886.0</title></rect>
+<rect x="388.3541666666667" y="185.17171336483798" width="40.625" height="76.82828663516202" fill="#2563eb"><title>2026-11-05: implementation 85,308.0</title></rect>
+<rect x="388.3541666666667" y="144.0737854763752" width="40.625" height="41.097927888462785" fill="#10b981"><title>2026-11-05: tests 45,634.0</title></rect>
+<rect x="388.3541666666667" y="116.25788941722936" width="40.625" height="27.815896059145846" fill="#f59e0b"><title>2026-11-05: tooling 30,886.0</title></rect>
+<rect x="431.0208333333333" y="184.8285852032588" width="40.625" height="77.17141479674119" fill="#2563eb"><title>2026-11-06: implementation 85,689.0</title></rect>
+<rect x="431.0208333333333" y="143.3677159785325" width="40.625" height="41.46086922472632" fill="#10b981"><title>2026-11-06: tests 46,037.0</title></rect>
+<rect x="431.0208333333333" y="115.26542948531268" width="40.625" height="28.102286493219808" fill="#f59e0b"><title>2026-11-06: tooling 31,204.0</title></rect>
+<rect x="473.6875" y="181.21718381760917" width="40.625" height="80.78281618239083" fill="#2563eb"><title>2026-11-07: implementation 89,699.0</title></rect>
+<rect x="473.6875" y="136.6195288008086" width="40.625" height="44.597655016800566" fill="#10b981"><title>2026-11-07: tests 49,520.0</title></rect>
+<rect x="473.6875" y="108.07865066798496" width="40.625" height="28.540878132823643" fill="#f59e0b"><title>2026-11-07: tooling 31,691.0</title></rect>
+<rect x="516.3541666666667" y="181.21718381760917" width="40.625" height="80.78281618239083" fill="#2563eb"><title>2026-11-08: implementation 89,699.0</title></rect>
+<rect x="516.3541666666667" y="136.41509286201995" width="40.625" height="44.802090955589215" fill="#10b981"><title>2026-11-08: tests 49,747.0</title></rect>
+<rect x="516.3541666666667" y="107.66977879040766" width="40.625" height="28.745314071612288" fill="#f59e0b"><title>2026-11-08: tooling 31,918.0</title></rect>
+<rect x="559.0208333333333" y="180.47959336004132" width="40.625" height="81.52040663995868" fill="#2563eb"><title>2026-11-09: implementation 90,518.0</title></rect>
+<rect x="559.0208333333333" y="134.51032629577333" width="40.625" height="45.969267064268" fill="#10b981"><title>2026-11-09: tests 51,043.0</title></rect>
+<rect x="559.0208333333333" y="105.62271760597335" width="40.625" height="28.88760868979998" fill="#f59e0b"><title>2026-11-09: tooling 32,076.0</title></rect>
+<rect x="601.6875" y="179.9644508182479" width="40.625" height="82.03554918175209" fill="#2563eb"><title>2026-11-10: implementation 91,090.0</title></rect>
+<rect x="601.6875" y="133.5277729511988" width="40.625" height="46.43667786704909" fill="#10b981"><title>2026-11-10: tests 51,562.0</title></rect>
+<rect x="601.6875" y="104.53209239948413" width="40.625" height="28.99568055171468" fill="#f59e0b"><title>2026-11-10: tooling 32,196.0</title></rect>
+<rect x="644.3541666666666" y="178.7486423717075" width="40.625" height="83.2513576282925" fill="#2563eb"><title>2026-12-29: implementation 92,440.0</title></rect>
+<rect x="644.3541666666666" y="130.77374167007247" width="40.625" height="47.97490070163502" fill="#10b981"><title>2026-12-29: tests 53,270.0</title></rect>
+<rect x="644.3541666666666" y="101.45924912570942" width="40.625" height="29.314492544363052" fill="#f59e0b"><title>2026-12-29: tooling 32,550.0</title></rect>
+<rect x="687.0208333333334" y="175.67129610368636" width="40.625" height="86.32870389631366" fill="#2563eb"><title>2026-12-30: implementation 95,857.0</title></rect>
+<rect x="687.0208333333334" y="126.46887917047017" width="40.625" height="49.202416933216185" fill="#10b981"><title>2026-12-30: tests 54,633.0</title></rect>
+<rect x="687.0208333333334" y="97.10305249169762" width="40.625" height="29.36582667877254" fill="#f59e0b"><title>2026-12-30: tooling 32,607.0</title></rect>
+<rect x="729.6875" y="174.0186972152407" width="40.625" height="87.98130278475931" fill="#2563eb"><title>2026-12-31: implementation 97,692.0</title></rect>
+<rect x="729.6875" y="124.3011377402311" width="40.625" height="49.7175594750096" fill="#10b981"><title>2026-12-31: tests 55,205.0</title></rect>
+<rect x="729.6875" y="94.72727272727276" width="40.625" height="29.57386501295834" fill="#f59e0b"><title>2026-12-31: tooling 32,838.0</title></rect>
 <text x="750.0" y="286" text-anchor="middle" font-size="11">2026-12-31</text>
 <rect x="65" y="309" width="12" height="12" fill="#2563eb"/>
 <text x="83" y="320" font-size="12">implementation</text>
