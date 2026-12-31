@@ -257,6 +257,8 @@ test {
     _ = @import("card/license_trust.zig");
     _ = @import("card/license_session_test.zig");
     _ = @import("security/device_key.zig");
+    _ = @import("security/tls_trust.zig");
+    _ = @import("net/https_client.zig");
     _ = @import("xy/scratch.zig");
     _ = @import("xy/paged_conversion.zig");
     _ = @import("xy/async_conversion.zig");
@@ -350,4 +352,108 @@ test "device key durable lifecycle over xy storage.Client" {
     try std.testing.expectError(error.StorageUnavailable, dk.loadFromStorage(client, dk.default_store_name));
     try dk.revokeFromStorage(client, dk.default_store_name);
     try std.testing.expectError(error.StorageNotFound, dk.loadFromStorage(client, dk.default_store_name));
+}
+
+test "device_key signs NIHOS-AUTH-V1 HTTPS request formatted by https_client" {
+    const std = @import("std");
+    const dk = @import("security/device_key.zig");
+    const https = @import("net/https_client.zig");
+    var seed: [32]u8 = undefined;
+    for (&seed, 0..) |*b, i| b.* = @truncate(i * 11 + 5);
+    var kp = try dk.KeyPair.generate(&seed, 3);
+    defer kp.wipe();
+    const body = "{\"books\":1}";
+    var body_hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(body, &body_hash, .{});
+    const ts: u64 = 1798600000;
+    const sig = try kp.signAuthRequest("POST", "/v1/sync", ts, &body_hash, null);
+    try dk.verifyAuthRequest(&kp.public_sec1, "POST", "/v1/sync", ts, &body_hash, &sig);
+
+    var req_buf: [1024]u8 = undefined;
+    const req = try https.formatRequest(&req_buf, .{
+        .method = "POST",
+        .host = "sync.nihos.example",
+        .path = "/v1/sync",
+        .content_type = "application/json",
+        .body = body,
+        .auth = .{
+            .key_id_hex = kp.keyIdHex(),
+            .timestamp_unix = ts,
+            .nonce_hex = @splat('c'),
+            .sig_raw = sig,
+        },
+    });
+    try std.testing.expect(std.mem.indexOf(u8, req, "X-Nihos-Key-Id: ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, req, "X-Nihos-Signature: ") != null);
+}
+
+test "trust store NIHOS-TRUST-1 round-trips over xy storage.Client" {
+    const std = @import("std");
+    const trust = @import("security/tls_trust.zig");
+    const storage = @import("xy/storage.zig");
+    const FakeStore = struct {
+        exists: bool = false,
+        len: usize = 0,
+        data: [2048]u8 = @splat(0),
+        fn call(ctx: ?*anyopaque, req: storage.Request, out: []u8) storage.Error![]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            switch (req.operation) {
+                .begin, .sync, .rollback, .close => return "0",
+                .open => {
+                    if (req.offset == 1) {
+                        self.exists = true;
+                        self.len = 0;
+                        return "1";
+                    }
+                    return if (self.exists) "1" else error.StorageNotFound;
+                },
+                .resize => {
+                    self.len = req.offset;
+                    return "0";
+                },
+                .write => {
+                    const end = @as(usize, req.offset) + req.text.len;
+                    if (end > self.data.len) return error.StorageFull;
+                    @memcpy(self.data[req.offset..end], req.text);
+                    if (end > self.len) self.len = end;
+                    return "0";
+                },
+                .stat => return std.fmt.bufPrint(out, "{d}", .{self.len}) catch return error.StorageFailed,
+                .read => {
+                    const start: usize = req.offset;
+                    const count: usize = req.count;
+                    if (start + count > self.len) return error.StorageFailed;
+                    var pos: usize = 0;
+                    out[pos] = '(';
+                    pos += 1;
+                    for (0..count) |i| {
+                        if (i > 0) {
+                            out[pos] = ' ';
+                            pos += 1;
+                        }
+                        const num = std.fmt.bufPrint(out[pos..], "{d}", .{self.data[start + i]}) catch return error.StorageFailed;
+                        pos += num.len;
+                    }
+                    out[pos] = ')';
+                    pos += 1;
+                    return out[0..pos];
+                },
+                else => return error.StorageFailed,
+            }
+        }
+    };
+    var fake = FakeStore{};
+    const client = storage.Client{ .provider = .{ .context = &fake, .call = FakeStore.call } };
+    const store = try std.testing.allocator.create(trust.TrustStore);
+    defer std.testing.allocator.destroy(store);
+    store.initInPlace();
+    try store.revokeFingerprint(@splat(0x7e));
+    var scratch: [2048]u8 = undefined;
+    try store.saveToStorage(client, trust.default_store_name, &scratch);
+
+    const reloaded = try std.testing.allocator.create(trust.TrustStore);
+    defer std.testing.allocator.destroy(reloaded);
+    try reloaded.loadFromStorage(client, trust.default_store_name, &scratch);
+    try std.testing.expect(reloaded.isRevoked(&@splat(0x7e)));
+    try std.testing.expectEqual(store.generation, reloaded.generation);
 }
