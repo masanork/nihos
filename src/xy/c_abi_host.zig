@@ -171,11 +171,30 @@ fn bridgeOmniQuery(
 }
 
 fn activeFamily() ttf.Family {
+    const w: u16 = if (g_ws.appearance.weight < 300) 300 else if (g_ws.appearance.weight > 700) 700 else g_ws.appearance.weight;
+    if (w != g_active_weight) {
+        var weight_ok = true;
+        for (g_mincho_faces[0..g_mincho_count]) |*face| {
+            if (face.has_wght) face.setWeight(w) catch {
+                weight_ok = false;
+            };
+        }
+        for (g_gothic_faces[0..g_gothic_count]) |*face| {
+            if (face.has_wght) face.setWeight(w) catch {
+                weight_ok = false;
+            };
+        }
+        if (weight_ok) {
+            @memset(@import("std").mem.asBytes(&g_render_session.cache), 0);
+            g_active_weight = w;
+        }
+    }
     if (g_ws.style.style_id == 1 and g_gothic_count > 0) {
         return .{ .faces = g_gothic_faces[0..g_gothic_count] };
     }
     return .{ .faces = g_mincho_faces[0..g_mincho_count] };
 }
+var g_active_weight: u16 = 400;
 
 pub export fn xy_host_init(
     mincho_descs: [*]const CSliceReaderDesc,
@@ -214,6 +233,7 @@ pub export fn xy_host_init(
     }
 
     g_render_session.init(ttf.SliceReader.fromSlice(&rom_mincho), ttf.SliceReader.fromSlice(&rom_gothic)) catch return false;
+    g_active_weight = 400;
     g_render_ready = true;
     if (mincho_count > 0) g_render_session.external_mincho = .{ .faces = g_mincho_faces[0..g_mincho_count] };
     if (gothic_count > 0) g_render_session.external_gothic = .{ .faces = g_gothic_faces[0..g_gothic_count] };

@@ -49,14 +49,16 @@ pub fn prepareViewport(instance: *Session, pack: catalog.Pack, entry: catalog.En
         }
         ruby_bytes += n;
     }
+    instance.applyWeight(config.appearance.weight);
     var style = config.style;
     style.viewport_width_px = width;
     style.viewport_height_px = content_height - @as(u16, style.body_px) - 2 * @as(u16, config.appearance.status_padding);
-    const normal_faces = [_]layout.ttf.Face{ instance.faces[0], instance.faces[1 + @as(usize, style.style_id)] };
-    const book_faces = [_]layout.ttf.Face{ instance.book_face, normal_faces[1] };
+    const fallback_faces = [_]layout.ttf.Face{ instance.faces[0], instance.faces[1 + @as(usize, style.style_id)] };
+    const normal_family = (if (style.style_id == 0) instance.external_mincho else instance.external_gothic) orelse layout.ttf.Family{ .faces = &fallback_faces };
+    const book_faces = [_]layout.ttf.Face{ instance.book_face, normal_family.faces[1] };
     const learning = if (try pack.learningBytes()) |bytes| try @import("learning_catalog.zig").Pack.init(bytes) else null;
     const styled = entry.book == 2 and learning != null and learning.?.style_count != 0;
-    const family = layout.ttf.Family{ .faces = if (styled) &book_faces else &normal_faces, .code_faces = &normal_faces };
+    const family = layout.ttf.Family{ .faces = if (styled) &book_faces else normal_family.faces, .code_faces = normal_family.faces };
     if (styled) {
         style.style_id = 2 + style.style_id * 2;
         style.ruby_px = 0;
@@ -107,7 +109,7 @@ pub fn prepareViewport(instance: *Session, pack: catalog.Pack, entry: catalog.En
 }
 
 fn label(instance: *Session, target: anytype, x: i32, y: i32, text: []const u8, size: u8, color: u16) !void {
-    const family = layout.ttf.Family{ .faces = instance.faces[0..2] };
+    const family = instance.external_mincho orelse layout.ttf.Family{ .faces = instance.faces[0..2] };
     var iterator = layout.ClusterIterator{ .text = text };
     var pen = x;
     while (try iterator.next()) |cl| {
@@ -677,7 +679,9 @@ pub inline fn renderPortrait(instance: *Session, request: *const protocol.Reques
             const line = try std.fmt.bufPrint(&number, "-          {d} px          +", .{request.config.style.body_px});
             try label(instance, target, 80, 178, line, 28, 0x2147);
             try label(instance, target, 80, 278, if (request.config.style.axis == 0) "横書き / 縦書き" else "縦書き / 横書き", 28, 0x2147);
-            try label(instance, target, 80, 378, if (request.config.style.style_id == 0) "明朝 / ゴシック" else "ゴシック / 明朝", 28, 0x2147);
+            var weight_buf: [48]u8 = undefined;
+            const weight_line = try std.fmt.bufPrint(&weight_buf, "{s}   W{d}  [ - / + ]", .{ if (request.config.style.style_id == 0) "明朝" else "ゴシック", request.config.appearance.weight });
+            try label(instance, target, 80, 378, weight_line, 28, 0x2147);
             try label(instance, target, 80, 478, "明るい紙面 / 暗い紙面", 28, 0x2147);
             try label(instance, target, 80, 578, "設定を反映して戻る", 28, 0x2147);
             try label(instance, target, 80, 678, "Wi-Fi 設定 / w", 28, 0x2147);
@@ -971,7 +975,9 @@ pub inline fn render(instance: *Session, request: *const protocol.Request, pack:
             const line = try std.fmt.bufPrint(&number, "-          {d} px          +", .{config.style.body_px});
             try label(instance, target, 160, 178, line, 32, 0x2147);
             try label(instance, target, 160, 278, if (config.style.axis == 0) "横書き  /  v で縦書きへ" else "縦書き  /  v で横書きへ", 32, 0x2147);
-            try label(instance, target, 160, 378, if (config.style.style_id == 0) "明朝    /  f でゴシックへ" else "ゴシック /  f で明朝へ", 32, 0x2147);
+            var weight_buf: [64]u8 = undefined;
+            const weight_line = try std.fmt.bufPrint(&weight_buf, "{s} (f)   太さ W{d}  [ 細 / ] 太", .{ if (config.style.style_id == 0) "明朝" else "ゴシック", config.appearance.weight });
+            try label(instance, target, 160, 378, weight_line, 32, 0x2147);
             try label(instance, target, 160, 478, "明るい紙面・暗い紙面 / t", 32, 0x2147);
             try label(instance, target, 160, 578, "設定を反映して戻る / Enter", 28, 0x2147);
             try label(instance, target, 680, 578, "Wi-Fi 設定 / w", 28, 0x2147);

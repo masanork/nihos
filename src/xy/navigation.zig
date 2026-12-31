@@ -290,6 +290,8 @@ pub const State = struct {
                     'w', 'W' => self.screen = .wifi,
                     'v' => view.style.axis = 1 - view.style.axis,
                     'f' => view.style.style_id = 1 - view.style.style_id,
+                    '[' => view.appearance.weight = @max(300, view.appearance.weight -| 50),
+                    ']' => view.appearance.weight = @min(700, view.appearance.weight + 50),
                     't' => {
                         view.set(&theme_key, .{ .symbol = if (view.appearance.background == 0xfaf6ee) &dark_name else &light_name }) catch {
                             self.error_code = 1;
@@ -413,7 +415,7 @@ pub const State = struct {
             },
             .reading => if (x < 360) self.back() else self.next(),
             .settings => {
-                if (y >= 80 and y < 150) self.screen = .certification else if (y >= 160 and y < 240) self.handle(.{ .text = if (x < 360) '-' else '+' }, view) else if (y >= 260 and y < 340) self.handle(.{ .text = 'v' }, view) else if (y >= 360 and y < 440) self.handle(.{ .text = 'f' }, view) else if (y >= 460 and y < 540) self.handle(.{ .text = 't' }, view) else if (y >= 560 and y < 640) self.screen = self.return_screen else if (y >= 660 and y < 740) self.screen = .wifi;
+                if (y >= 80 and y < 150) self.screen = .certification else if (y >= 160 and y < 240) self.handle(.{ .text = if (x < 360) '-' else '+' }, view) else if (y >= 260 and y < 340) self.handle(.{ .text = 'v' }, view) else if (y >= 360 and y < 440) self.handle(.{ .text = if (x < 360) 'f' else if (x < 540) '[' else ']' }, view) else if (y >= 460 and y < 540) self.handle(.{ .text = 't' }, view) else if (y >= 560 and y < 640) self.screen = self.return_screen else if (y >= 660 and y < 740) self.screen = .wifi;
             },
             .files => if (!self.file_input_active and x >= files_books_portrait_x and x < files_books_portrait_x + files_books_portrait_width and y >= files_books_portrait_y) {
                 const offset = y - files_books_portrait_y;
@@ -493,7 +495,7 @@ pub const State = struct {
             },
             .reading => if (x < 640) self.back() else self.next(),
             .settings => {
-                if (y >= 80 and y < 150) self.screen = .certification else if (y >= 160 and y < 240) self.handle(.{ .text = if (x < 640) '-' else '+' }, view) else if (y >= 260 and y < 340) self.handle(.{ .text = 'v' }, view) else if (y >= 360 and y < 440) self.handle(.{ .text = 'f' }, view) else if (y >= 460 and y < 540) self.handle(.{ .text = 't' }, view) else if (y >= 560 and y < 648) {
+                if (y >= 80 and y < 150) self.screen = .certification else if (y >= 160 and y < 240) self.handle(.{ .text = if (x < 640) '-' else '+' }, view) else if (y >= 260 and y < 340) self.handle(.{ .text = 'v' }, view) else if (y >= 360 and y < 440) self.handle(.{ .text = if (x < 640) 'f' else if (x < 960) '[' else ']' }, view) else if (y >= 460 and y < 540) self.handle(.{ .text = 't' }, view) else if (y >= 560 and y < 648) {
                     if (x >= 640) self.screen = .wifi else self.screen = self.return_screen;
                 }
             },
@@ -634,6 +636,26 @@ test "Wi-Fi settings is reachable and returns to settings" {
     state.screen = .settings;
     state.touchPortrait(100, 700, &view);
     try std.testing.expectEqual(Screen.wifi, state.screen);
+}
+
+test "font weight adjusts in steps and clamps between 300 and 700" {
+    var state = State{};
+    var view = config.Config{};
+    state.screen = .settings;
+    try std.testing.expectEqual(@as(u16, 400), view.appearance.weight);
+    state.handle(.{ .text = '[' }, &view);
+    try std.testing.expectEqual(@as(u16, 350), view.appearance.weight);
+    state.handle(.{ .text = '[' }, &view);
+    state.handle(.{ .text = '[' }, &view);
+    try std.testing.expectEqual(@as(u16, 300), view.appearance.weight);
+    state.touch(1000, 400, &view); // landscape right side of font row: +50
+    try std.testing.expectEqual(@as(u16, 350), view.appearance.weight);
+    for (0..10) |_| state.handle(.{ .text = ']' }, &view);
+    try std.testing.expectEqual(@as(u16, 700), view.appearance.weight);
+    state.touchPortrait(400, 400, &view); // portrait middle of font row: -50
+    try std.testing.expectEqual(@as(u16, 650), view.appearance.weight);
+    state.touch(200, 400, &view); // left side still toggles font family
+    try std.testing.expectEqual(@as(u8, 1), view.style.style_id);
 }
 
 test "utcToJst handles day, month, year, and leap-year rollovers" {

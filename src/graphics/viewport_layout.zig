@@ -8,6 +8,7 @@ pub const code_font = @import("code_font.zig");
 pub const book_font = @import("book_font.zig");
 pub const CodeSpan = @import("view_config").CodeSpan;
 pub const ttf = @import("ttf.zig");
+pub const paged_font = @import("paged_font.zig");
 pub const ruby = @import("ruby_layout.zig");
 pub const policy = ruby.policy;
 pub const layout = policy.layout;
