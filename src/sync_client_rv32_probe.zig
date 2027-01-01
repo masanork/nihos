@@ -1,6 +1,7 @@
 //! RV32 freestanding compile/size probe for RFC 1035 DNS-over-UDP codec and
 //! versioned cloud sync client (`NIHOS-SYNC-1`) state machine.
-const dns = @import("net/dns_client.zig");
+pub const dns_client = @import("net/dns_client.zig");
+const dns = dns_client;
 pub const sync_client = @import("sync/client.zig");
 const sync = sync_client;
 
