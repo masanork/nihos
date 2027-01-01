@@ -230,6 +230,7 @@ var xy_sliced_collections: usize = 0;
 var xy_input_bytes: u32 = 0;
 var last_xy_input_bytes: u32 = 0;
 var last_xy_idle_report: u64 = 0;
+var logged_font_state: u8 = 0;
 const session_offset = (@sizeOf(Renderer) + @sizeOf(Text) + @alignOf(Session.Model) - 1) & ~@as(usize, @alignOf(Session.Model) - 1);
 const headless_wasm_session = options.wasm_session_test and !options.console_live;
 var fixture_session: if (headless_wasm_session) Session.Model else void = if (headless_wasm_session) .{} else {};
@@ -255,15 +256,17 @@ pub fn xyEvaluationStack() ?[]u8 {
 pub fn prepareXyWorkspace(log: anytype) linksection(".flash.xytext") bool {
     if (comptime !xy_workspace) return true;
     if (scratch_lease != null) return true;
+    const font_bytes = @import("xy_render_runtime.zig").pagedFontBytes();
     const before = tasks.memory.reusable.localUsage() orelse return false;
-    const allocation = tasks.memory.allocExternal(scratch_bytes + xy_eval_stack_bytes, 64) catch return false;
+    const allocation = tasks.memory.allocExternal(scratch_bytes + xy_eval_stack_bytes + font_bytes, 64) catch return false;
     const after = tasks.memory.reusable.localUsage() orelse {
         tasks.memory.freeExternal(allocation) catch return false;
         return false;
     };
     scratch = @ptrCast(@alignCast(allocation.bytes.ptr));
     scratch_lease = allocation;
-    const record = .{ .address = @as(u32, @intCast(@intFromPtr(allocation.bytes.ptr))), .bytes = @as(u32, @intCast(allocation.bytes.len)), .stack_bytes = @as(u32, @intCast(allocation.bytes.len - scratch_bytes)), .reserved = before.free - after.free, .free_after = after.free };
+    if (font_bytes != 0) @import("xy_render_runtime.zig").bindFontCache(allocation.bytes[scratch_bytes + xy_eval_stack_bytes ..][0..font_bytes]);
+    const record = .{ .address = @as(u32, @intCast(@intFromPtr(allocation.bytes.ptr))), .bytes = @as(u32, @intCast(allocation.bytes.len)), .stack_bytes = @as(u32, @intCast(allocation.bytes.len - scratch_bytes - font_bytes)), .reserved = before.free - after.free, .free_after = after.free };
     log.record("NIHOS_NATIVE_XY_PSRAM", null, .{ "address", "bytes", "stack_bytes", "reserved", "free_after" }, &record);
     return true;
 }
@@ -1221,7 +1224,17 @@ pub noinline fn service(log: anytype) linksection(if (@hasDecl(options, "sqld") 
     last_frame = observed.frames;
     const changed = @atomicRmw(u32, &dirty, .Xchg, 0, .acquire) != 0;
     if (session_active) {
-        const repaint = if (xy_workspace) console.xy_presentation.needed(.{
+        const font_attached = if (comptime xy_workspace) blk: {
+            const graphics = @import("xy_render_runtime.zig");
+            const attached = graphics.probePagedFont();
+            if (graphics.font_probe_state != logged_font_state) {
+                logged_font_state = graphics.font_probe_state;
+                const font_values: extern struct { state: u32, rc: u32 } = .{ .state = graphics.font_probe_state, .rc = @bitCast(graphics.font_probe_rc) };
+                log.record("NIHOS_NATIVE_FONT", null, .{ "state", "rc" }, &font_values);
+            }
+            break :blk attached;
+        } else false;
+        const repaint = if (xy_workspace) font_attached or console.xy_presentation.needed(.{
             .content = shown_session_revision != scratch.revision,
             .view = shown_session_view != session.view,
             .overwritten = camera_overlay.state == .repaint_pending or camera_overlay.state == .recovery_pending,

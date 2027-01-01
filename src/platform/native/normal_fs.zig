@@ -813,7 +813,7 @@ fn fontExchange(s: *State, op: u32, lba: u32) i32 {
             s.font_faulted = true;
             return -115;
         }
-        _ = calls.sleep(1);
+        _ = calls.yieldNow();
     }
     const result = s.font_result;
     return result;

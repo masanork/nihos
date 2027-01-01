@@ -101,7 +101,7 @@ class DeviceReader(unittest.TestCase):
         end=self.state(4)
         self.vm.xy_tab5_touch(600,680);self.render();self.assertEqual(self.state(3),end)
         self.vm.xy_tab5_touch(1120,680);self.assertEqual(self.state(0),4)
-        self.vm.xy_tab5_touch(900,190);self.key('v');self.key(13)
+        self.vm.xy_tab5_touch(1050,200);self.key('v');self.key(13)
         self.assertEqual(self.state(3),end);self.assertEqual(self.state(6),36)
         self.assertEqual(self.state(7),1);self.render()
     def test_certification_screen_keyboard_and_touch_in_both_orientations(self):
@@ -129,7 +129,7 @@ class DeviceReader(unittest.TestCase):
         self.vm.xy_tab5_touch(250,1240);self.render()
         self.assertEqual(self.state(3),end)
         self.vm.xy_tab5_touch(620,1240);self.assertEqual(self.state(0),4)
-        self.render();self.vm.xy_tab5_touch(500,190)
+        self.render();self.vm.xy_tab5_touch(600,200)
         self.vm.xy_tab5_touch(100,280);self.vm.xy_tab5_touch(100,590)
         self.assertEqual((self.state(6),self.state(7)),(36,1))
         self.assertEqual(self.state(3),end);self.render()

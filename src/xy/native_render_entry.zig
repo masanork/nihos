@@ -18,7 +18,7 @@ fn readingPack() catalog.Error!catalog.Pack {
 const protocol = @import("render_protocol.zig");
 const ttf = @import("viewport_layout").ttf;
 const paged_font = @import("viewport_layout").paged_font;
-pub const PagedFontCache = paged_font.PagedReader(4096, 64);
+pub const PagedFontCache = paged_font.PagedReader(512, 512);
 const mincho: []const u8 = @embedFile("fonts/mincho.ttf");
 const gothic: []const u8 = @embedFile("fonts/gothic.ttf");
 pub export fn nih_xy_render_bytes() callconv(.c) usize {

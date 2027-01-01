@@ -108,19 +108,30 @@ pub fn prepareViewport(instance: *Session, pack: catalog.Pack, entry: catalog.En
     return error.ViewportTooSmall;
 }
 
-fn label(instance: *Session, target: anytype, x: i32, y: i32, text: []const u8, size: u8, color: u16) !void {
-    const family = instance.external_mincho orelse layout.ttf.Family{ .faces = instance.faces[0..2] };
+inline fn labelWithFamily(instance: *Session, target: anytype, family: layout.ttf.Family, style_id: u4, x: i32, y: i32, text: []const u8, size: u8, color: u16) !void {
     var iterator = layout.ClusterIterator{ .text = text };
     var pen = x;
     while (try iterator.next()) |cl| {
         if (cl.base_cp == '\n') break;
-        const glyph = try instance.cache.getOrRender(family, 0, cl.base_cp, cl.ivs_cp, size, false, &instance.scratch);
+        const glyph = try instance.cache.getOrRender(family, style_id, cl.base_cp, cl.ivs_cp, size, false, &instance.scratch);
         if (pen + @as(i32, size) > @as(i32, @intCast(target.width)) - 16) break;
         const mask = adapter.surface.Mask{ .bytes = glyph.alpha, .width = glyph.metrics.width, .height = glyph.metrics.height, .stride = glyph.metrics.width };
         const baseline = y + @divTrunc(@as(i32, size) * 880 + 512, 1024);
         _ = target.blit(mask, pen + glyph.metrics.left_px, baseline - glyph.metrics.top_px, color);
         pen += @divTrunc(glyph.metrics.x_advance_26_6 + 32, 64);
     }
+}
+
+fn label(instance: *Session, target: anytype, x: i32, y: i32, text: []const u8, size: u8, color: u16) !void {
+    // Keep UI chrome on built-in Flash faces with a disjoint cache namespace (style_id=7)
+    // so UI redraws never cause SD I/O or shadow variable BunsenMincho-VF glyphs (style_id=0).
+    const family = layout.ttf.Family{ .faces = instance.faces[0..2] };
+    return labelWithFamily(instance, target, family, 7, x, y, text, size, color);
+}
+
+inline fn labelVariable(instance: *Session, target: anytype, x: i32, y: i32, text: []const u8, size: u8, color: u16) !void {
+    const family = instance.external_mincho orelse layout.ttf.Family{ .faces = instance.faces[0..2] };
+    return labelWithFamily(instance, target, family, 0, x, y, text, size, color);
 }
 // Form 7 mark, adapted from Shinichi Ohki's CC0 SVG:
 // https://gist.github.com/Shinichi-Ohki/5425a47f67c3650a96ed51749012b6e0
@@ -653,6 +664,7 @@ inline fn consoleScreen(instance: *Session, target: anytype, request: *const pro
 /// Portrait navigation renders into the panel's native surface.
 pub inline fn renderPortrait(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
     const nav = request.navigation orelse return error.Range;
+    instance.applyWeight(request.config.appearance.weight);
     if (nav.screen == .home) return renderPortraitHome(instance, request);
     const target = adapter.surface.Surface.init(request.frame[0..request.frame_length], 720, 1280, 1440) orelse return error.Geometry;
     nav.chapter_count = try pack.counts();
@@ -673,18 +685,62 @@ pub inline fn renderPortrait(instance: *Session, request: *const protocol.Reques
             return @import("learning_view.zig").renderPortrait(instance, request, lessons, nav.screen == .examples);
         },
         .settings => {
-            try label(instance, target, 36, 40, "設定", 32, 0x2147);
-            try label(instance, target, 80, 105, "認証情報 / g", 24, 0x2147);
-            var number: [64]u8 = undefined;
-            const line = try std.fmt.bufPrint(&number, "-          {d} px          +", .{request.config.style.body_px});
-            try label(instance, target, 80, 178, line, 28, 0x2147);
-            try label(instance, target, 80, 278, if (request.config.style.axis == 0) "横書き / 縦書き" else "縦書き / 横書き", 28, 0x2147);
-            var weight_buf: [48]u8 = undefined;
-            const weight_line = try std.fmt.bufPrint(&weight_buf, "{s}   W{d}  [ - / + ]", .{ if (request.config.style.style_id == 0) "明朝" else "ゴシック", request.config.appearance.weight });
-            try label(instance, target, 80, 378, weight_line, 28, 0x2147);
-            try label(instance, target, 80, 478, "明るい紙面 / 暗い紙面", 28, 0x2147);
-            try label(instance, target, 80, 578, "設定を反映して戻る", 28, 0x2147);
-            try label(instance, target, 80, 678, "Wi-Fi 設定 / w", 28, 0x2147);
+            const N = @import("navigation.zig").State;
+            const cfg = request.config.*;
+            const has_sd_font = instance.external_mincho != null;
+            try label(instance, target, 36, 28, "設定", 32, 0x2147);
+            try label(instance, target, 140, 36, if (has_sd_font) "SD: BunsenMincho-VF" else "内蔵フォント", 20, if (has_sd_font) 0x31a9 else 0x528a);
+
+            // Row 0: Certification.
+            _ = target.fillRect(@intCast(N.settings_p_cert.x), @intCast(N.settings_p_cert.y), N.settings_p_cert.w, N.settings_p_cert.h, 0xffff);
+            try label(instance, target, @intCast(N.settings_p_cert.x + 28), @intCast(N.settings_p_cert.y + 18), "認証情報 / g", 24, 0x2147);
+
+            // Row 1: Body font size.
+            const size_min = cfg.style.body_px <= 16;
+            const size_max = cfg.style.body_px >= 64;
+            _ = target.fillRect(@intCast(N.settings_p_size_label.x), @intCast(N.settings_p_size_label.y), N.settings_p_size_label.w, N.settings_p_size_label.h, 0xffff);
+            var number: [48]u8 = undefined;
+            const line = try std.fmt.bufPrint(&number, "文字サイズ {d}px", .{cfg.style.body_px});
+            try label(instance, target, @intCast(N.settings_p_size_label.x + 24), @intCast(N.settings_p_size_label.y + 22), line, 24, 0x2147);
+            _ = target.fillRect(@intCast(N.settings_p_size_minus.x), @intCast(N.settings_p_size_minus.y), N.settings_p_size_minus.w, N.settings_p_size_minus.h, if (size_min) 0xdf1a else 0x2147);
+            try label(instance, target, @intCast(N.settings_p_size_minus.x + 40), @intCast(N.settings_p_size_minus.y + 22), "- 小", 24, if (size_min) 0x528a else 0xffff);
+            _ = target.fillRect(@intCast(N.settings_p_size_plus.x), @intCast(N.settings_p_size_plus.y), N.settings_p_size_plus.w, N.settings_p_size_plus.h, if (size_max) 0xdf1a else 0x2147);
+            try label(instance, target, @intCast(N.settings_p_size_plus.x + 40), @intCast(N.settings_p_size_plus.y + 22), "+ 大", 24, if (size_max) 0x528a else 0xffff);
+
+            // Row 2: Writing axis.
+            _ = target.fillRect(@intCast(N.settings_p_axis.x), @intCast(N.settings_p_axis.y), N.settings_p_axis.w, N.settings_p_axis.h, 0xffff);
+            try label(instance, target, @intCast(N.settings_p_axis.x + 28), @intCast(N.settings_p_axis.y + 24), if (cfg.style.axis == 0) "横書き / 縦書きへ" else "縦書き / 横書きへ", 26, 0x2147);
+
+            // Row 3: Font family & Weight (- / value / +).
+            const w_min = cfg.appearance.weight <= 300;
+            const w_max = cfg.appearance.weight >= 700;
+            _ = target.fillRect(@intCast(N.settings_p_font.x), @intCast(N.settings_p_font.y), N.settings_p_font.w, N.settings_p_font.h, 0xffff);
+            try label(instance, target, @intCast(N.settings_p_font.x + 24), @intCast(N.settings_p_font.y + 26), if (cfg.style.style_id == 0) "明朝 / f" else "ゴシック", 26, 0x2147);
+            _ = target.fillRect(@intCast(N.settings_p_weight_minus.x), @intCast(N.settings_p_weight_minus.y), N.settings_p_weight_minus.w, N.settings_p_weight_minus.h, if (w_min) 0xdf1a else 0x2147);
+            try label(instance, target, @intCast(N.settings_p_weight_minus.x + 34), @intCast(N.settings_p_weight_minus.y + 26), "- 細", 26, if (w_min) 0x528a else 0xffff);
+            _ = target.fillRect(@intCast(N.settings_p_weight_value.x), @intCast(N.settings_p_weight_value.y), N.settings_p_weight_value.w, N.settings_p_weight_value.h, 0xffff);
+            var weight_buf: [24]u8 = undefined;
+            const weight_line = try std.fmt.bufPrint(&weight_buf, "W{d}", .{cfg.appearance.weight});
+            try label(instance, target, @intCast(N.settings_p_weight_value.x + 26), @intCast(N.settings_p_weight_value.y + 26), weight_line, 26, 0x2147);
+            _ = target.fillRect(@intCast(N.settings_p_weight_plus.x), @intCast(N.settings_p_weight_plus.y), N.settings_p_weight_plus.w, N.settings_p_weight_plus.h, if (w_max) 0xdf1a else 0x2147);
+            try label(instance, target, @intCast(N.settings_p_weight_plus.x + 34), @intCast(N.settings_p_weight_plus.y + 26), "+ 太", 26, if (w_max) 0x528a else 0xffff);
+
+            // Row 4: Theme.
+            _ = target.fillRect(@intCast(N.settings_p_theme.x), @intCast(N.settings_p_theme.y), N.settings_p_theme.w, N.settings_p_theme.h, 0xffff);
+            try label(instance, target, @intCast(N.settings_p_theme.x + 28), @intCast(N.settings_p_theme.y + 22), "明るい紙面 / 暗い紙面", 26, 0x2147);
+
+            // Row 5: Return.
+            _ = target.fillRect(@intCast(N.settings_p_return.x), @intCast(N.settings_p_return.y), N.settings_p_return.w, N.settings_p_return.h, 0x2147);
+            try label(instance, target, @intCast(N.settings_p_return.x + 28), @intCast(N.settings_p_return.y + 22), "設定を反映して戻る", 26, 0xffff);
+
+            // Row 6: Wi-Fi.
+            _ = target.fillRect(@intCast(N.settings_p_wifi.x), @intCast(N.settings_p_wifi.y), N.settings_p_wifi.w, N.settings_p_wifi.h, 0x31a9);
+            try label(instance, target, @intCast(N.settings_p_wifi.x + 28), @intCast(N.settings_p_wifi.y + 22), "Wi-Fi 設定 / w", 26, 0xffff);
+
+            // Row 7: Live weight preview.
+            _ = target.fillRect(@intCast(N.settings_p_preview.x), @intCast(N.settings_p_preview.y), N.settings_p_preview.w, N.settings_p_preview.h, 0xffff);
+            try label(instance, target, @intCast(N.settings_p_preview.x + 24), @intCast(N.settings_p_preview.y + 12), "太さプレビュー", 18, 0x528a);
+            try labelVariable(instance, target, @intCast(N.settings_p_preview.x + 24), @intCast(N.settings_p_preview.y + 40), "智に働けば角が立つ", 36, 0x2147);
         },
         .certification => try certification(instance, target, 36),
         .chapters => {
@@ -813,6 +869,7 @@ pub fn renderPortraitHome(instance: *Session, request: *const protocol.Request) 
 
 pub inline fn render(instance: *Session, request: *const protocol.Request, pack: catalog.Pack) !void {
     const nav = request.navigation orelse return error.Range;
+    instance.applyWeight(request.config.appearance.weight);
     const physical = adapter.surface.Surface.init(request.frame[0..request.frame_length], 720, 1280, 1440) orelse return error.Geometry;
     const target = rotated.Rotated.init(physical);
     nav.chapter_count = try pack.counts();
@@ -969,18 +1026,56 @@ pub inline fn render(instance: *Session, request: *const protocol.Request, pack:
             try footer(instance, target, false, false);
         },
         .settings => {
-            try label(instance, target, 48, 40, "設定", 36, 0x2147);
-            try label(instance, target, 160, 105, "認証情報 / g", 24, 0x2147);
-            var number: [64]u8 = undefined;
-            const line = try std.fmt.bufPrint(&number, "-          {d} px          +", .{config.style.body_px});
-            try label(instance, target, 160, 178, line, 32, 0x2147);
-            try label(instance, target, 160, 278, if (config.style.axis == 0) "横書き  /  v で縦書きへ" else "縦書き  /  v で横書きへ", 32, 0x2147);
-            var weight_buf: [64]u8 = undefined;
-            const weight_line = try std.fmt.bufPrint(&weight_buf, "{s} (f)   太さ W{d}  [ 細 / ] 太", .{ if (config.style.style_id == 0) "明朝" else "ゴシック", config.appearance.weight });
-            try label(instance, target, 160, 378, weight_line, 32, 0x2147);
-            try label(instance, target, 160, 478, "明るい紙面・暗い紙面 / t", 32, 0x2147);
-            try label(instance, target, 160, 578, "設定を反映して戻る / Enter", 28, 0x2147);
-            try label(instance, target, 680, 578, "Wi-Fi 設定 / w", 28, 0x2147);
+            const N = @import("navigation.zig").State;
+            const has_sd_font = instance.external_mincho != null;
+            try label(instance, target, 48, 28, "設定", 36, 0x2147);
+            try label(instance, target, 656, 38, if (has_sd_font) "SD: BunsenMincho-VF (太さ可変)" else "内蔵フォント (太さ固定)", 20, if (has_sd_font) 0x31a9 else 0x528a);
+
+            // Row 0: Certification + Live weight preview.
+            _ = target.fillRect(@intCast(N.settings_l_cert.x), @intCast(N.settings_l_cert.y), N.settings_l_cert.w, N.settings_l_cert.h, 0xffff);
+            try label(instance, target, @intCast(N.settings_l_cert.x + 28), @intCast(N.settings_l_cert.y + 18), "認証情報 / g", 24, 0x2147);
+            _ = target.fillRect(@intCast(N.settings_l_preview.x), @intCast(N.settings_l_preview.y), N.settings_l_preview.w, N.settings_l_preview.h, 0xffff);
+            try labelVariable(instance, target, @intCast(N.settings_l_preview.x + 24), @intCast(N.settings_l_preview.y + 12), "智に働けば角が立つ  明朝体", 36, 0x2147);
+
+            // Row 1: Body font size.
+            const size_min = config.style.body_px <= 16;
+            const size_max = config.style.body_px >= 64;
+            _ = target.fillRect(@intCast(N.settings_l_size_label.x), @intCast(N.settings_l_size_label.y), N.settings_l_size_label.w, N.settings_l_size_label.h, 0xffff);
+            var number: [48]u8 = undefined;
+            const line = try std.fmt.bufPrint(&number, "文字サイズ: {d} px", .{config.style.body_px});
+            try label(instance, target, @intCast(N.settings_l_size_label.x + 28), @intCast(N.settings_l_size_label.y + 20), line, 28, 0x2147);
+            _ = target.fillRect(@intCast(N.settings_l_size_minus.x), @intCast(N.settings_l_size_minus.y), N.settings_l_size_minus.w, N.settings_l_size_minus.h, if (size_min) 0xdf1a else 0x2147);
+            try label(instance, target, @intCast(N.settings_l_size_minus.x + 72), @intCast(N.settings_l_size_minus.y + 20), "- 小さく", 28, if (size_min) 0x528a else 0xffff);
+            _ = target.fillRect(@intCast(N.settings_l_size_plus.x), @intCast(N.settings_l_size_plus.y), N.settings_l_size_plus.w, N.settings_l_size_plus.h, if (size_max) 0xdf1a else 0x2147);
+            try label(instance, target, @intCast(N.settings_l_size_plus.x + 72), @intCast(N.settings_l_size_plus.y + 20), "+ 大きく", 28, if (size_max) 0x528a else 0xffff);
+
+            // Row 2: Writing axis.
+            _ = target.fillRect(@intCast(N.settings_l_axis.x), @intCast(N.settings_l_axis.y), N.settings_l_axis.w, N.settings_l_axis.h, 0xffff);
+            try label(instance, target, @intCast(N.settings_l_axis.x + 28), @intCast(N.settings_l_axis.y + 20), if (config.style.axis == 0) "横書き  /  v で縦書きへ" else "縦書き  /  v で横書きへ", 28, 0x2147);
+
+            // Row 3: Font family & Weight (- / value / +).
+            const w_min = config.appearance.weight <= 300;
+            const w_max = config.appearance.weight >= 700;
+            _ = target.fillRect(@intCast(N.settings_l_font.x), @intCast(N.settings_l_font.y), N.settings_l_font.w, N.settings_l_font.h, 0xffff);
+            try label(instance, target, @intCast(N.settings_l_font.x + 28), @intCast(N.settings_l_font.y + 24), if (config.style.style_id == 0) "書体: 明朝 (f)" else "書体: ゴシック (f)", 28, 0x2147);
+            _ = target.fillRect(@intCast(N.settings_l_weight_minus.x), @intCast(N.settings_l_weight_minus.y), N.settings_l_weight_minus.w, N.settings_l_weight_minus.h, if (w_min) 0xdf1a else 0x2147);
+            try label(instance, target, @intCast(N.settings_l_weight_minus.x + 42), @intCast(N.settings_l_weight_minus.y + 24), "- 細く [", 26, if (w_min) 0x528a else 0xffff);
+            _ = target.fillRect(@intCast(N.settings_l_weight_value.x), @intCast(N.settings_l_weight_value.y), N.settings_l_weight_value.w, N.settings_l_weight_value.h, 0xffff);
+            var weight_buf: [24]u8 = undefined;
+            const weight_line = try std.fmt.bufPrint(&weight_buf, "W{d}", .{config.appearance.weight});
+            try label(instance, target, @intCast(N.settings_l_weight_value.x + 36), @intCast(N.settings_l_weight_value.y + 24), weight_line, 28, 0x2147);
+            _ = target.fillRect(@intCast(N.settings_l_weight_plus.x), @intCast(N.settings_l_weight_plus.y), N.settings_l_weight_plus.w, N.settings_l_weight_plus.h, if (w_max) 0xdf1a else 0x2147);
+            try label(instance, target, @intCast(N.settings_l_weight_plus.x + 42), @intCast(N.settings_l_weight_plus.y + 24), "+ 太く ]", 26, if (w_max) 0x528a else 0xffff);
+
+            // Row 4: Theme.
+            _ = target.fillRect(@intCast(N.settings_l_theme.x), @intCast(N.settings_l_theme.y), N.settings_l_theme.w, N.settings_l_theme.h, 0xffff);
+            try label(instance, target, @intCast(N.settings_l_theme.x + 28), @intCast(N.settings_l_theme.y + 20), "明るい紙面・暗い紙面 / t", 28, 0x2147);
+
+            // Row 5: Return + Wi-Fi.
+            _ = target.fillRect(@intCast(N.settings_l_return.x), @intCast(N.settings_l_return.y), N.settings_l_return.w, N.settings_l_return.h, 0x2147);
+            try label(instance, target, @intCast(N.settings_l_return.x + 28), @intCast(N.settings_l_return.y + 22), "設定を反映して戻る / Enter", 26, 0xffff);
+            _ = target.fillRect(@intCast(N.settings_l_wifi.x), @intCast(N.settings_l_wifi.y), N.settings_l_wifi.w, N.settings_l_wifi.h, 0x31a9);
+            try label(instance, target, @intCast(N.settings_l_wifi.x + 28), @intCast(N.settings_l_wifi.y + 22), "Wi-Fi 設定 / w", 26, 0xffff);
             try footer(instance, target, false, false);
         },
         .certification => {
