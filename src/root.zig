@@ -259,6 +259,8 @@ test {
     _ = @import("security/device_key.zig");
     _ = @import("security/tls_trust.zig");
     _ = @import("net/https_client.zig");
+    _ = @import("net/dns_client.zig");
+    _ = @import("sync/client.zig");
     _ = @import("xy/scratch.zig");
     _ = @import("xy/paged_conversion.zig");
     _ = @import("xy/async_conversion.zig");
