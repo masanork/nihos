@@ -728,8 +728,8 @@ pub inline fn renderPortrait(instance: *Session, request: *const protocol.Reques
 
             // Row 7: Live weight preview.
             _ = target.fillRect(@intCast(N.settings_p_preview.x), @intCast(N.settings_p_preview.y), N.settings_p_preview.w, N.settings_p_preview.h, 0xffff);
-            try label(instance, target, @intCast(N.settings_p_preview.x + 24), @intCast(N.settings_p_preview.y + 14), "太さプレビュー", 18, 0x528a);
-            try label(instance, target, @intCast(N.settings_p_preview.x + 24), @intCast(N.settings_p_preview.y + 44), "智に働けば角が立つ", 28, 0x2147);
+            try label(instance, target, @intCast(N.settings_p_preview.x + 24), @intCast(N.settings_p_preview.y + 12), "太さプレビュー", 18, 0x528a);
+            try label(instance, target, @intCast(N.settings_p_preview.x + 24), @intCast(N.settings_p_preview.y + 42), "智に働けば角が立つ", 32, 0x2147);
         },
         .certification => try certification(instance, target, 36),
         .chapters => {
@@ -1024,7 +1024,7 @@ pub inline fn render(instance: *Session, request: *const protocol.Request, pack:
             _ = target.fillRect(@intCast(N.settings_l_cert.x), @intCast(N.settings_l_cert.y), N.settings_l_cert.w, N.settings_l_cert.h, 0xffff);
             try label(instance, target, @intCast(N.settings_l_cert.x + 28), @intCast(N.settings_l_cert.y + 18), "認証情報 / g", 24, 0x2147);
             _ = target.fillRect(@intCast(N.settings_l_preview.x), @intCast(N.settings_l_preview.y), N.settings_l_preview.w, N.settings_l_preview.h, 0xffff);
-            try label(instance, target, @intCast(N.settings_l_preview.x + 24), @intCast(N.settings_l_preview.y + 18), "明朝プレビュー: 智に働けば角が立つ", 24, 0x2147);
+            try label(instance, target, @intCast(N.settings_l_preview.x + 24), @intCast(N.settings_l_preview.y + 16), "智に働けば角が立つ  明朝体", 28, 0x2147);
 
             // Row 1: Body font size.
             const size_min = config.style.body_px <= 16;
