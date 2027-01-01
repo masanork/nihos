@@ -108,19 +108,30 @@ pub fn prepareViewport(instance: *Session, pack: catalog.Pack, entry: catalog.En
     return error.ViewportTooSmall;
 }
 
-fn label(instance: *Session, target: anytype, x: i32, y: i32, text: []const u8, size: u8, color: u16) !void {
-    const family = instance.external_mincho orelse layout.ttf.Family{ .faces = instance.faces[0..2] };
+inline fn labelWithFamily(instance: *Session, target: anytype, family: layout.ttf.Family, style_id: u4, x: i32, y: i32, text: []const u8, size: u8, color: u16) !void {
     var iterator = layout.ClusterIterator{ .text = text };
     var pen = x;
     while (try iterator.next()) |cl| {
         if (cl.base_cp == '\n') break;
-        const glyph = try instance.cache.getOrRender(family, 0, cl.base_cp, cl.ivs_cp, size, false, &instance.scratch);
+        const glyph = try instance.cache.getOrRender(family, style_id, cl.base_cp, cl.ivs_cp, size, false, &instance.scratch);
         if (pen + @as(i32, size) > @as(i32, @intCast(target.width)) - 16) break;
         const mask = adapter.surface.Mask{ .bytes = glyph.alpha, .width = glyph.metrics.width, .height = glyph.metrics.height, .stride = glyph.metrics.width };
         const baseline = y + @divTrunc(@as(i32, size) * 880 + 512, 1024);
         _ = target.blit(mask, pen + glyph.metrics.left_px, baseline - glyph.metrics.top_px, color);
         pen += @divTrunc(glyph.metrics.x_advance_26_6 + 32, 64);
     }
+}
+
+fn label(instance: *Session, target: anytype, x: i32, y: i32, text: []const u8, size: u8, color: u16) !void {
+    // Keep UI chrome on built-in Flash faces with a disjoint cache namespace (style_id=7)
+    // so UI redraws never cause SD I/O or shadow variable BunsenMincho-VF glyphs (style_id=0).
+    const family = layout.ttf.Family{ .faces = instance.faces[0..2] };
+    return labelWithFamily(instance, target, family, 7, x, y, text, size, color);
+}
+
+inline fn labelVariable(instance: *Session, target: anytype, x: i32, y: i32, text: []const u8, size: u8, color: u16) !void {
+    const family = instance.external_mincho orelse layout.ttf.Family{ .faces = instance.faces[0..2] };
+    return labelWithFamily(instance, target, family, 0, x, y, text, size, color);
 }
 // Form 7 mark, adapted from Shinichi Ohki's CC0 SVG:
 // https://gist.github.com/Shinichi-Ohki/5425a47f67c3650a96ed51749012b6e0
@@ -729,7 +740,7 @@ pub inline fn renderPortrait(instance: *Session, request: *const protocol.Reques
             // Row 7: Live weight preview.
             _ = target.fillRect(@intCast(N.settings_p_preview.x), @intCast(N.settings_p_preview.y), N.settings_p_preview.w, N.settings_p_preview.h, 0xffff);
             try label(instance, target, @intCast(N.settings_p_preview.x + 24), @intCast(N.settings_p_preview.y + 12), "太さプレビュー", 18, 0x528a);
-            try label(instance, target, @intCast(N.settings_p_preview.x + 24), @intCast(N.settings_p_preview.y + 42), "智に働けば角が立つ", 32, 0x2147);
+            try labelVariable(instance, target, @intCast(N.settings_p_preview.x + 24), @intCast(N.settings_p_preview.y + 40), "智に働けば角が立つ", 36, 0x2147);
         },
         .certification => try certification(instance, target, 36),
         .chapters => {
@@ -1024,7 +1035,7 @@ pub inline fn render(instance: *Session, request: *const protocol.Request, pack:
             _ = target.fillRect(@intCast(N.settings_l_cert.x), @intCast(N.settings_l_cert.y), N.settings_l_cert.w, N.settings_l_cert.h, 0xffff);
             try label(instance, target, @intCast(N.settings_l_cert.x + 28), @intCast(N.settings_l_cert.y + 18), "認証情報 / g", 24, 0x2147);
             _ = target.fillRect(@intCast(N.settings_l_preview.x), @intCast(N.settings_l_preview.y), N.settings_l_preview.w, N.settings_l_preview.h, 0xffff);
-            try label(instance, target, @intCast(N.settings_l_preview.x + 24), @intCast(N.settings_l_preview.y + 16), "智に働けば角が立つ  明朝体", 28, 0x2147);
+            try labelVariable(instance, target, @intCast(N.settings_l_preview.x + 24), @intCast(N.settings_l_preview.y + 12), "智に働けば角が立つ  明朝体", 36, 0x2147);
 
             // Row 1: Body font size.
             const size_min = config.style.body_px <= 16;

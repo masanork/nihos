@@ -272,7 +272,7 @@ XY_RENDER_FUNCTIONS = {
     'native_render_entry.nih_xy_render_bytes', 'native_render_entry.nih_xy_render_learning',
     'native_render_entry.nih_xy_render_paged_font_bytes', 'nih_xy_render_paged_font_bytes',
     'native_render_entry.nih_xy_render_attach_paged_font', 'nih_xy_render_attach_paged_font',
-    'paged_font.PagedReader(4096,64).readAdapter', 'paged_font.PagedReader(4096,64).findOrLoadPage',
+    'paged_font.PagedReader(512,512).readAdapter', 'paged_font.PagedReader(512,512).findOrLoadPage',
     'nih_xy_render_learning', 'rotated_surface.Rotated.blit',
     'rotated_surface.Rotated.paint', 'rotated_surface.Rotated.blitLinear',
     'rotated_surface.Rotated.fillRect', 'surface.channelLinear',
