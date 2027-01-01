@@ -4,8 +4,8 @@
 |---|---:|
 | implementation | 98,679 |
 | tests | 55,601 |
-| tooling | 33,709 |
-| probes | 22,647 |
+| tooling | 34,110 |
+| probes | 23,139 |
 | vendored | 723 |
 | generated | 0 |
 
@@ -13,8 +13,8 @@ Physical lines include comments and blanks. Test-code volume is not execution co
 
 ## nihos
 
-Commit: `4e6b32746ffe7ca60843922277c642310461e003`; working tree dirty: `False`; UTC: 2027-01-01T12:14:37.616858+00:00.
-Measured source fingerprint: `4e9f059e212fe93339c07b016aaee35bfe0f6dba0cd09d87eae7e68ef66be8de`.
+Commit: `f336308940d5f7ae04e93c6ce2cfa050cefd3276`; working tree dirty: `False`; UTC: 2027-01-01T12:53:34.891555+00:00.
+Measured source fingerprint: `f7f805a3b787cf242364c7658d2590c0c8d6fbe2934fcded47d4267c1f827f02`.
 
 | Area | Implementation | Tests | Tooling |
 |---|---:|---:|---:|
@@ -24,7 +24,7 @@ Measured source fingerprint: `4e9f059e212fe93339c07b016aaee35bfe0f6dba0cd09d87ea
 | probes | 0 | 0 | 0 |
 | src | 96,730 | 43,760 | 0 |
 | third_party | 0 | 0 | 0 |
-| tools | 0 | 11,841 | 33,361 |
+| tools | 0 | 11,841 | 33,762 |
 
 Host Zig emitted implementation line coverage: **93.3% (22469/24085)**.
 192 files represented; 416 src/ files unrepresented.

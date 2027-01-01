@@ -26553,16 +26553,16 @@
   {
     "schemaVersion": 1,
     "date": "2027-01-01",
-    "measuredAt": "2027-01-01T12:14:37.616858+00:00",
+    "measuredAt": "2027-01-01T12:53:34.891555+00:00",
     "project": "nihos",
-    "commit": "4e6b32746ffe7ca60843922277c642310461e003",
+    "commit": "f336308940d5f7ae04e93c6ce2cfa050cefd3276",
     "workingTreeDirty": false,
-    "sourceTreeSha256": "4e9f059e212fe93339c07b016aaee35bfe0f6dba0cd09d87eae7e68ef66be8de",
+    "sourceTreeSha256": "f7f805a3b787cf242364c7658d2590c0c8d6fbe2934fcded47d4267c1f827f02",
     "code": {
       "implementation": 98679,
       "tests": 55601,
-      "tooling": 33709,
-      "probes": 22647,
+      "tooling": 34110,
+      "probes": 23139,
       "vendored": 723,
       "generated": 0
     },
@@ -26571,7 +26571,7 @@
         "implementation": 90921,
         "tests": 43634,
         "tooling": 2035,
-        "probes": 8467,
+        "probes": 8909,
         "vendored": 0,
         "generated": 0
       },
@@ -26595,14 +26595,14 @@
         "implementation": 1472,
         "tests": 0,
         "tooling": 0,
-        "probes": 315,
+        "probes": 365,
         "vendored": 0,
         "generated": 0
       },
       "Python": {
         "implementation": 26,
         "tests": 11686,
-        "tooling": 24421,
+        "tooling": 24761,
         "probes": 3448,
         "vendored": 0,
         "generated": 0
@@ -26618,7 +26618,7 @@
       "Shell": {
         "implementation": 0,
         "tests": 155,
-        "tooling": 5203,
+        "tooling": 5264,
         "probes": 1840,
         "vendored": 0,
         "generated": 0
@@ -26661,7 +26661,7 @@
         "implementation": 0,
         "tests": 0,
         "tooling": 0,
-        "probes": 22647,
+        "probes": 23139,
         "vendored": 0,
         "generated": 0
       },
@@ -26684,7 +26684,7 @@
       "tools": {
         "implementation": 0,
         "tests": 11841,
-        "tooling": 33361,
+        "tooling": 33762,
         "probes": 0,
         "vendored": 0,
         "generated": 0
