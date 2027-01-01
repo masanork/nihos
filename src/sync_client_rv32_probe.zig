@@ -4,6 +4,8 @@ pub const dns_client = @import("net/dns_client.zig");
 const dns = dns_client;
 pub const sync_client = @import("sync/client.zig");
 const sync = sync_client;
+pub const hosted_station = @import("net/hosted_station.zig");
+pub const c6_sdio = @import("net/c6_sdio.zig");
 
 test {
     _ = dns;
