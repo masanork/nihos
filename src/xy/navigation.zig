@@ -363,6 +363,45 @@ pub const State = struct {
     pub const home_console_landscape_x: u32 = 920;
     pub const home_console_portrait_x: u32 = 400;
 
+    pub const UiRect = struct {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        pub inline fn contains(self: UiRect, px: u32, py: u32) bool {
+            return px >= self.x and px < self.x + self.w and py >= self.y and py < self.y + self.h;
+        }
+    };
+
+    // Shared Settings screen button geometry (1:1 between touch hit-testing and rendering).
+    pub const settings_l_cert: UiRect = .{ .x = 48, .y = 84, .w = 572, .h = 64 };
+    pub const settings_l_preview: UiRect = .{ .x = 656, .y = 84, .w = 576, .h = 64 };
+    pub const settings_l_size_label: UiRect = .{ .x = 48, .y = 164, .w = 572, .h = 72 };
+    pub const settings_l_size_minus: UiRect = .{ .x = 656, .y = 164, .w = 272, .h = 72 };
+    pub const settings_l_size_plus: UiRect = .{ .x = 960, .y = 164, .w = 272, .h = 72 };
+    pub const settings_l_axis: UiRect = .{ .x = 48, .y = 260, .w = 1184, .h = 72 };
+    pub const settings_l_font: UiRect = .{ .x = 48, .y = 356, .w = 572, .h = 80 };
+    pub const settings_l_weight_minus: UiRect = .{ .x = 656, .y = 356, .w = 200, .h = 80 };
+    pub const settings_l_weight_value: UiRect = .{ .x = 868, .y = 356, .w = 152, .h = 80 };
+    pub const settings_l_weight_plus: UiRect = .{ .x = 1032, .y = 356, .w = 200, .h = 80 };
+    pub const settings_l_theme: UiRect = .{ .x = 48, .y = 456, .w = 1184, .h = 72 };
+    pub const settings_l_return: UiRect = .{ .x = 48, .y = 552, .w = 572, .h = 72 };
+    pub const settings_l_wifi: UiRect = .{ .x = 656, .y = 552, .w = 576, .h = 72 };
+
+    pub const settings_p_cert: UiRect = .{ .x = 36, .y = 84, .w = 648, .h = 64 };
+    pub const settings_p_size_label: UiRect = .{ .x = 36, .y = 164, .w = 324, .h = 72 };
+    pub const settings_p_size_minus: UiRect = .{ .x = 376, .y = 164, .w = 146, .h = 72 };
+    pub const settings_p_size_plus: UiRect = .{ .x = 538, .y = 164, .w = 146, .h = 72 };
+    pub const settings_p_axis: UiRect = .{ .x = 36, .y = 260, .w = 648, .h = 72 };
+    pub const settings_p_font: UiRect = .{ .x = 36, .y = 356, .w = 208, .h = 80 };
+    pub const settings_p_weight_minus: UiRect = .{ .x = 260, .y = 356, .w = 136, .h = 80 };
+    pub const settings_p_weight_value: UiRect = .{ .x = 408, .y = 356, .w = 128, .h = 80 };
+    pub const settings_p_weight_plus: UiRect = .{ .x = 548, .y = 356, .w = 136, .h = 80 };
+    pub const settings_p_theme: UiRect = .{ .x = 36, .y = 456, .w = 648, .h = 72 };
+    pub const settings_p_return: UiRect = .{ .x = 36, .y = 552, .w = 648, .h = 72 };
+    pub const settings_p_wifi: UiRect = .{ .x = 36, .y = 656, .w = 648, .h = 72 };
+    pub const settings_p_preview: UiRect = .{ .x = 36, .y = 760, .w = 648, .h = 96 };
+
     /// Handles only the portrait Home screen until the other scenes are adapted.
     pub fn touchPortraitHome(self: *State, x: u32, y: u32) linksection(section) void {
         if (self.screen == .home and y >= 1208 and x >= home_console_portrait_x) {
@@ -415,7 +454,27 @@ pub const State = struct {
             },
             .reading => if (x < 360) self.back() else self.next(),
             .settings => {
-                if (y >= 80 and y < 150) self.screen = .certification else if (y >= 160 and y < 240) self.handle(.{ .text = if (x < 360) '-' else '+' }, view) else if (y >= 260 and y < 340) self.handle(.{ .text = 'v' }, view) else if (y >= 360 and y < 440) self.handle(.{ .text = if (x < 360) 'f' else if (x < 540) '[' else ']' }, view) else if (y >= 460 and y < 540) self.handle(.{ .text = 't' }, view) else if (y >= 560 and y < 640) self.screen = self.return_screen else if (y >= 660 and y < 740) self.screen = .wifi;
+                if (settings_p_cert.contains(x, y)) {
+                    self.screen = .certification;
+                } else if (settings_p_size_minus.contains(x, y)) {
+                    self.handle(.{ .text = '-' }, view);
+                } else if (settings_p_size_plus.contains(x, y)) {
+                    self.handle(.{ .text = '+' }, view);
+                } else if (settings_p_axis.contains(x, y)) {
+                    self.handle(.{ .text = 'v' }, view);
+                } else if (settings_p_font.contains(x, y)) {
+                    self.handle(.{ .text = 'f' }, view);
+                } else if (settings_p_weight_minus.contains(x, y)) {
+                    self.handle(.{ .text = '[' }, view);
+                } else if (settings_p_weight_plus.contains(x, y)) {
+                    self.handle(.{ .text = ']' }, view);
+                } else if (settings_p_theme.contains(x, y)) {
+                    self.handle(.{ .text = 't' }, view);
+                } else if (settings_p_return.contains(x, y)) {
+                    self.screen = self.return_screen;
+                } else if (settings_p_wifi.contains(x, y)) {
+                    self.screen = .wifi;
+                }
             },
             .files => if (!self.file_input_active and x >= files_books_portrait_x and x < files_books_portrait_x + files_books_portrait_width and y >= files_books_portrait_y) {
                 const offset = y - files_books_portrait_y;
@@ -495,8 +554,26 @@ pub const State = struct {
             },
             .reading => if (x < 640) self.back() else self.next(),
             .settings => {
-                if (y >= 80 and y < 150) self.screen = .certification else if (y >= 160 and y < 240) self.handle(.{ .text = if (x < 640) '-' else '+' }, view) else if (y >= 260 and y < 340) self.handle(.{ .text = 'v' }, view) else if (y >= 360 and y < 440) self.handle(.{ .text = if (x < 640) 'f' else if (x < 960) '[' else ']' }, view) else if (y >= 460 and y < 540) self.handle(.{ .text = 't' }, view) else if (y >= 560 and y < 648) {
-                    if (x >= 640) self.screen = .wifi else self.screen = self.return_screen;
+                if (settings_l_cert.contains(x, y)) {
+                    self.screen = .certification;
+                } else if (settings_l_size_minus.contains(x, y)) {
+                    self.handle(.{ .text = '-' }, view);
+                } else if (settings_l_size_plus.contains(x, y)) {
+                    self.handle(.{ .text = '+' }, view);
+                } else if (settings_l_axis.contains(x, y)) {
+                    self.handle(.{ .text = 'v' }, view);
+                } else if (settings_l_font.contains(x, y)) {
+                    self.handle(.{ .text = 'f' }, view);
+                } else if (settings_l_weight_minus.contains(x, y)) {
+                    self.handle(.{ .text = '[' }, view);
+                } else if (settings_l_weight_plus.contains(x, y)) {
+                    self.handle(.{ .text = ']' }, view);
+                } else if (settings_l_theme.contains(x, y)) {
+                    self.handle(.{ .text = 't' }, view);
+                } else if (settings_l_return.contains(x, y)) {
+                    self.screen = self.return_screen;
+                } else if (settings_l_wifi.contains(x, y)) {
+                    self.screen = .wifi;
                 }
             },
             .certification => self.screen = .settings,
@@ -648,14 +725,46 @@ test "font weight adjusts in steps and clamps between 300 and 700" {
     state.handle(.{ .text = '[' }, &view);
     state.handle(.{ .text = '[' }, &view);
     try std.testing.expectEqual(@as(u16, 300), view.appearance.weight);
-    state.touch(1000, 400, &view); // landscape right side of font row: +50
+    // Landscape exact button hit-tests.
+    state.touch(State.settings_l_weight_value.x + 10, State.settings_l_weight_value.y + 10, &view); // readout is no-op
+    try std.testing.expectEqual(@as(u16, 300), view.appearance.weight);
+    state.touch(State.settings_l_weight_plus.x + 10, State.settings_l_weight_plus.y + 10, &view); // +50
     try std.testing.expectEqual(@as(u16, 350), view.appearance.weight);
     for (0..10) |_| state.handle(.{ .text = ']' }, &view);
     try std.testing.expectEqual(@as(u16, 700), view.appearance.weight);
-    state.touchPortrait(400, 400, &view); // portrait middle of font row: -50
+    state.touch(State.settings_l_weight_minus.x + 10, State.settings_l_weight_minus.y + 10, &view); // -50
     try std.testing.expectEqual(@as(u16, 650), view.appearance.weight);
-    state.touch(200, 400, &view); // left side still toggles font family
+    state.touch(State.settings_l_font.x + 10, State.settings_l_font.y + 10, &view); // toggles font family
     try std.testing.expectEqual(@as(u8, 1), view.style.style_id);
+    // Gap between font button and weight minus is a no-op.
+    state.touch(State.settings_l_font.x + State.settings_l_font.w + 4, State.settings_l_font.y + 10, &view);
+    try std.testing.expectEqual(@as(u8, 1), view.style.style_id);
+    try std.testing.expectEqual(@as(u16, 650), view.appearance.weight);
+    // Portrait exact button hit-tests.
+    state.touchPortrait(State.settings_p_weight_value.x + 10, State.settings_p_weight_value.y + 10, &view); // readout is no-op
+    try std.testing.expectEqual(@as(u16, 650), view.appearance.weight);
+    state.touchPortrait(State.settings_p_weight_minus.x + 10, State.settings_p_weight_minus.y + 10, &view); // -50
+    try std.testing.expectEqual(@as(u16, 600), view.appearance.weight);
+    state.touchPortrait(State.settings_p_weight_plus.x + 10, State.settings_p_weight_plus.y + 10, &view); // +50
+    try std.testing.expectEqual(@as(u16, 650), view.appearance.weight);
+    state.touchPortrait(State.settings_p_font.x + 10, State.settings_p_font.y + 10, &view); // toggles back to mincho
+    try std.testing.expectEqual(@as(u8, 0), view.style.style_id);
+    // Size, axis, and theme buttons in both orientations.
+    const start_px = view.style.body_px;
+    state.touch(State.settings_l_size_plus.x + 10, State.settings_l_size_plus.y + 10, &view);
+    try std.testing.expectEqual(start_px + 4, view.style.body_px);
+    state.touchPortrait(State.settings_p_size_minus.x + 10, State.settings_p_size_minus.y + 10, &view);
+    try std.testing.expectEqual(start_px, view.style.body_px);
+    const start_axis = view.style.axis;
+    state.touch(State.settings_l_axis.x + 10, State.settings_l_axis.y + 10, &view);
+    try std.testing.expectEqual(1 - start_axis, view.style.axis);
+    state.touchPortrait(State.settings_p_axis.x + 10, State.settings_p_axis.y + 10, &view);
+    try std.testing.expectEqual(start_axis, view.style.axis);
+    const start_bg = view.appearance.background;
+    state.touch(State.settings_l_theme.x + 10, State.settings_l_theme.y + 10, &view);
+    try std.testing.expect(view.appearance.background != start_bg);
+    state.touchPortrait(State.settings_p_theme.x + 10, State.settings_p_theme.y + 10, &view);
+    try std.testing.expectEqual(start_bg, view.appearance.background);
 }
 
 test "utcToJst handles day, month, year, and leap-year rollovers" {
