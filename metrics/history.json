@@ -26553,25 +26553,25 @@
   {
     "schemaVersion": 1,
     "date": "2027-01-01",
-    "measuredAt": "2027-01-01T06:44:39.418314+00:00",
+    "measuredAt": "2027-01-01T07:19:51.126131+00:00",
     "project": "nihos",
-    "commit": "248af862933a1c9c02940254311b9d3289569db7",
+    "commit": "fc74fff3ddbcc3cf66e84394dd08f848048e5094",
     "workingTreeDirty": false,
-    "sourceTreeSha256": "8c9ef4b28890cbf35742f61054cd1a488a024bc7a33c29b9dadc1fdc72bf7ff7",
+    "sourceTreeSha256": "81a3d7c0531883c432ac38861c1cc37515772ed9c2388bdbbaadf1abb3e91de8",
     "code": {
-      "implementation": 98482,
+      "implementation": 98483,
       "tests": 55569,
-      "tooling": 32852,
-      "probes": 20668,
+      "tooling": 32893,
+      "probes": 21233,
       "vendored": 723,
       "generated": 0
     },
     "byLanguage": {
       "Zig": {
-        "implementation": 90724,
+        "implementation": 90725,
         "tests": 43602,
         "tooling": 2035,
-        "probes": 6638,
+        "probes": 7153,
         "vendored": 0,
         "generated": 0
       },
@@ -26595,7 +26595,7 @@
         "implementation": 1472,
         "tests": 0,
         "tooling": 0,
-        "probes": 165,
+        "probes": 215,
         "vendored": 0,
         "generated": 0
       },
@@ -26618,7 +26618,7 @@
       "Shell": {
         "implementation": 0,
         "tests": 155,
-        "tooling": 5012,
+        "tooling": 5053,
         "probes": 1840,
         "vendored": 0,
         "generated": 0
@@ -26661,12 +26661,12 @@
         "implementation": 0,
         "tests": 0,
         "tooling": 0,
-        "probes": 20668,
+        "probes": 21233,
         "vendored": 0,
         "generated": 0
       },
       "src": {
-        "implementation": 96533,
+        "implementation": 96534,
         "tests": 43728,
         "tooling": 0,
         "probes": 0,
@@ -26684,7 +26684,7 @@
       "tools": {
         "implementation": 0,
         "tests": 11841,
-        "tooling": 32504,
+        "tooling": 32545,
         "probes": 0,
         "vendored": 0,
         "generated": 0
@@ -27247,7 +27247,7 @@
         "src/storage/write_budget_test.zig": "6ec758f7332cfa1f2992c182986b25152dcda9c18a475415529a411d69bb1359",
         "src/storage_vfs.zig": "e7d9b1e5e75a91af506bf3bb0636ca6bcf7b706af77056f83a587b15cd8384a2",
         "src/sync/client.zig": "1c5f24487b29ec06a4d456114eedb1c8bc5625a101e7bd4f8e925cd4fa31a640",
-        "src/sync_client_rv32_probe.zig": "7e179835c80e703a1c695ea02a82cb99e6fba3fd21c5ae1467c29516b2c7a0c8",
+        "src/sync_client_rv32_probe.zig": "c23789f5470ba5539a632f83fdf24e46147d75b251131aefd0defb59a382c5f5",
         "src/touch_sim.zig": "3b104408b9ddd63aa70609bc3a58672f1abd51cd49fa10657057fdbcd10b9f14",
         "src/usb/ccid.zig": "f4cd8986d6429e7e77c007551ffe91da48f43e30d6bcdb6e7421ba651e322dd2",
         "src/usb/descriptors.zig": "a069c782000da795815c437b0cf2672357239c233fc7c061320c83e59d0bb9d4",
