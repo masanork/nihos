@@ -10,6 +10,7 @@ pub const c6_sdio = @import("net/c6_sdio.zig");
 test {
     _ = dns;
     _ = sync;
+    _ = sync.dpop;
 }
 
 export fn nih_dns_rv32_encode(out: [*]u8, cap: usize, tx_id: u16, host: [*]const u8, host_len: usize) callconv(.c) i32 {

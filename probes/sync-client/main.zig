@@ -5,9 +5,12 @@
 const std = @import("std");
 const timers = @import("timer_group");
 const pkg = @import("sync_pkg");
+const reader = @import("reader_pkg");
+const kusa = @import("kusa_excerpt");
 const dns = pkg.dns_client;
 const sync = pkg.sync_client;
 const dk = sync.device_key;
+const dpop = sync.dpop;
 const trust = sync.tls_trust;
 const Ecdsa = std.crypto.sign.ecdsa.EcdsaP256Sha256;
 
@@ -461,6 +464,41 @@ noinline fn opSyncFull() bool {
     return sync_client.phase == .revoked and !kv_store.has_key;
 }
 
+var dpop_req_buf: [2048]u8 = @splat(0);
+
+noinline fn opDpopOfflineRead() bool {
+    var seed: [32]u8 = undefined;
+    for (&seed, 0..) |*b, i| b.* = @truncate(i * 19 + 11);
+    var kp = dk.KeyPair.generate(&seed, 1) catch return false;
+    defer kp.wipe();
+
+    var jkt_buf: [43]u8 = undefined;
+    const jkt = dpop.computeJkt(&kp.public_sec1, &jkt_buf) catch return false;
+    if (jkt.len != 43) return false;
+    var ath_buf: [43]u8 = undefined;
+    const ath = dpop.computeAth("emu-access-token", &ath_buf) catch return false;
+
+    const proof = dpop.buildProof(&dpop_req_buf, &kp, .{
+        .htm = "GET",
+        .htu = "https://preview.nihos.mikaki.org/v1/bookshelf/items/kusamakura/content",
+        .iat = 1798800000,
+        .jti = "emu-jti-00000001",
+        .nonce = "emu-nonce-1",
+        .ath = ath,
+    }) catch return false;
+    const dot2 = std.mem.lastIndexOfScalar(u8, proof, '.') orelse return false;
+    var sig_raw: [64]u8 = undefined;
+    std.base64.url_safe_no_pad.Decoder.decode(&sig_raw, proof[dot2 + 1 ..]) catch return false;
+    const sig = Ecdsa.Signature.fromBytes(sig_raw);
+    const pk = Ecdsa.PublicKey.fromSec1(&kp.public_sec1) catch return false;
+    sig.verify(proof[0..dot2], pk) catch return false;
+
+    // Offline validate & paginate real 草枕 chapter 1 prose with ruby spans.
+    reader.validateBounded(4096, 1024, 64, kusa.excerpt_text, kusa.excerpt_readings, &kusa.excerpt_spans) catch return false;
+    const cut = reader.shorter(kusa.excerpt_text, kusa.excerpt_text.len, &kusa.excerpt_spans) catch return false;
+    return cut > 0 and cut < kusa.excerpt_text.len and reader.closeBoundary(cut, &kusa.excerpt_spans) == cut;
+}
+
 export fn nih_sync_main() callconv(.c) noreturn {
     // Disable watchdogs and park CPU1 (mirrors probes/device-key/main.zig).
     reg(0x50116018).* = 0x50d83aa1;
@@ -497,6 +535,7 @@ export fn nih_sync_main() callconv(.c) noreturn {
         .{ "x509_verify", opX509Verify },
         .{ "trust_rec", opTrustRec },
         .{ "sync_full", opSyncFull },
+        .{ "dpop_read", opDpopOfflineRead },
     }) |entry| {
         paintStack();
         const start_t = timer.counter() orelse 0;

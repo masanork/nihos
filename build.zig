@@ -51,6 +51,12 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = wasm_ui_tests })).step);
     const async_start_tests = b.createModule(.{ .root_source_file = b.path("src/app/async_start.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = async_start_tests })).step);
+    const dpop_tests = b.createModule(.{ .root_source_file = b.path("src/security/dpop.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = dpop_tests })).step);
+    const https_client_tests = b.createModule(.{ .root_source_file = b.path("src/net/https_client.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = https_client_tests })).step);
+    const sync_client_tests = b.createModule(.{ .root_source_file = b.path("src/sync_client_rv32_probe.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = sync_client_tests })).step);
     const mailbox_tests = b.createModule(.{ .root_source_file = b.path("src/app/frame_mailbox.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mailbox_tests })).step);
     const leased_stack_tests = b.createModule(.{ .root_source_file = b.path("src/arch/riscv32/leased_stack.zig"), .target = target, .optimize = optimize });

@@ -1,0 +1,17 @@
+{
+  "name": "nihos-bookshelf-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "types": "wrangler types --strict-vars=false",
+    "typecheck": "tsc --noEmit",
+    "ingest": "node scripts/ingest-aozora.mjs",
+    "test": "node test/run-preview-tests.mjs",
+    "dev": "wrangler dev --local --ip 127.0.0.1 --port 8787",
+    "dry-run": "wrangler deploy --dry-run --outdir dist"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

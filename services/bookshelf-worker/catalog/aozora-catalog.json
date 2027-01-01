@@ -1,0 +1,28 @@
+{
+  "schema": "nihos-aozora-catalog-v1",
+  "entries": [
+    {
+      "book_id": "kusamakura",
+      "title": "草枕",
+      "author": "夏目漱石",
+      "local_path": "third_party/xy-reading/kusamakura.html",
+      "source_url": "https://www.aozora.gr.jp/cards/000148/files/776_14941.html",
+      "source_sha256": "30834ec60c6b554cb92efd857355848c369ecea8396e83fbd390bbbe11d42d87",
+      "rights": {
+        "status": "public_domain_jp",
+        "author_life": "1867-1916",
+        "verified_basis": "日本国内で著作権保護期間満了（青空文庫公開作品）",
+        "license_note": "Do not relicense source text as MIT."
+      },
+      "attribution": {
+        "repository": "青空文庫",
+        "base_edition": "夏目漱石全集3（ちくま文庫、筑摩書房、1987）",
+        "input_by": "柴田卓治",
+        "proofread_by": "伊藤時也",
+        "published": "1999-02-17",
+        "revised": "2011-05-21",
+        "notes": "HTMLから本文・ルビを抽出、JIS X 0213外字画像はUnicodeへ復元。"
+      }
+    }
+  ]
+}
