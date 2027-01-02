@@ -18,7 +18,7 @@ const REPO_ROOT = path.resolve(WORKER_ROOT, "../..");
 function parseArgs(argv) {
   const out = {
     outDir: "",
-    sector: "preview.nihos.mikaki.org",
+    sector: "nihos-preview.mikaki.org",
     kid: "",
     clientId: "",
   };
@@ -66,24 +66,28 @@ function main() {
   const pubJwk = { kty: "EC", crv: "P-256", x: pubFull.x, y: pubFull.y };
   const privJwk = { kty: "EC", crv: "P-256", x: privFull.x, y: privFull.y, d: privFull.d };
 
+  // Exact 4-field schema required by mikaki/scripts/client-admin-store.ts.
   const publicReg = {
     client_id: clientId,
     sector_identifier: args.sector,
     redirect_uris: [`https://${args.sector}/oidc/callback`],
-    post_logout_redirect_uri: `https://${args.sector}/activate`,
-    backchannel_logout_uri: `https://${args.sector}/backchannel`,
     key: {
       kid,
       jwk: pubJwk,
     },
   };
+  const backchannelReg = {
+    backchannel_logout_uri: `https://${args.sector}/backchannel`,
+  };
 
   const outDir = path.resolve(args.outDir);
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
   const pubPath = path.join(outDir, "mikaki-rp-public.json");
+  const bclPath = path.join(outDir, "mikaki-rp-backchannel.json");
   const privPath = path.join(outDir, "mikaki-rp-private.jwk.json");
 
   fs.writeFileSync(pubPath, JSON.stringify(publicReg, null, 2) + "\n", { encoding: "utf8", mode: 0o644 });
+  fs.writeFileSync(bclPath, JSON.stringify(backchannelReg, null, 2) + "\n", { encoding: "utf8", mode: 0o644 });
   fs.writeFileSync(privPath, JSON.stringify(privJwk) + "\n", { encoding: "utf8", mode: 0o600 });
   fs.chmodSync(privPath, 0o600);
 
@@ -94,6 +98,7 @@ function main() {
       kid,
       sector_identifier: args.sector,
       public_file: pubPath,
+      backchannel_file: bclPath,
       private_file: privPath,
     }),
   );
