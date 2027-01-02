@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nihos-bookshelf-preview",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-04-01",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "nihos-bookshelf-preview-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BOOKS_BUCKET",
+      "bucket_name": "nihos-bookshelf-preview-r2"
+    }
+  ],
+  "vars": {
+    "MIKAKI_ISSUER": "https://auth.mikaki.org",
+    "MIKAKI_JWKS_URI": "https://auth.mikaki.org/.well-known/jwks.json",
+    "MIKAKI_SESSION_CHECK_URI": "https://auth.mikaki.org/session/check",
+    "MIKAKI_CLIENT_ID": "nihos-bookshelf-preview",
+    "BOOKS_PUBLIC_ORIGIN": "https://preview.nihos.mikaki.org",
+    "ENABLE_FAULT_INJECTION": "0"
+  }
+}

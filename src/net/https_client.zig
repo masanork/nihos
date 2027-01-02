@@ -214,6 +214,23 @@ pub fn parseResponseHead(data: []const u8, max_body_bytes: usize) Error!ParsedRe
     };
 }
 
+/// Find the first matching response header value (case-insensitive name) in a
+/// previously parsed HTTP/1.1 response head.
+pub fn findHeader(raw_response: []const u8, parsed: ParsedResponse, target_name: []const u8) ?[]const u8 {
+    if (parsed.body_offset < 4 or parsed.body_offset > raw_response.len) return null;
+    const head = raw_response[0 .. parsed.body_offset - 4];
+    var lines = std.mem.splitSequence(u8, head, "\r\n");
+    _ = lines.next() orelse return null;
+    while (lines.next()) |line| {
+        const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+        const name = line[0..colon];
+        if (std.ascii.eqlIgnoreCase(name, target_name)) {
+            return std.mem.trim(u8, line[colon + 1 ..], " \t");
+        }
+    }
+    return null;
+}
+
 test "formatRequest builds bounded HTTP/1.1 + NIHOS-AUTH-V1 and blocks injection" {
     var buf: [1024]u8 = undefined;
     var auth = AuthHeader{

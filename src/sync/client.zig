@@ -8,6 +8,7 @@
 //! digest mismatch, storage failure mid-commit, or server revocation.
 const std = @import("std");
 pub const device_key = @import("../security/device_key.zig");
+pub const dpop = @import("../security/dpop.zig");
 pub const tls_trust = @import("../security/tls_trust.zig");
 pub const https_client = @import("../net/https_client.zig");
 
@@ -329,6 +330,85 @@ pub const Client = struct {
         });
     }
 
+    pub fn buildDpopRequest(
+        self: *const Client,
+        out_buf: []u8,
+        method: []const u8,
+        path: []const u8,
+        htu: []const u8,
+        content_type: ?[]const u8,
+        body: []const u8,
+        clock: tls_trust.TrustedClock,
+        jti: []const u8,
+        access_token: ?[]const u8,
+        dpop_nonce: ?[]const u8,
+        extra_headers: []const https_client.Header,
+        noise: ?[32]u8,
+    ) ![]const u8 {
+        if (self.phase == .revoked) return error.DeviceRevoked;
+        if (self.phase == .faulted) return error.ClientFaulted;
+        if (self.active_peer == null) return error.TlsNotVerified;
+        if (!self.has_key) return error.KeyUnavailable;
+        const now_sec = try clock.requireValid();
+
+        var ath_buf: [43]u8 = undefined;
+        const ath: ?[]const u8 = if (access_token) |tok|
+            try dpop.computeAth(tok, &ath_buf)
+        else
+            null;
+
+        var proof_buf: [dpop.max_proof_bytes]u8 = undefined;
+        const proof = try dpop.buildProof(&proof_buf, &self.key, .{
+            .htm = method,
+            .htu = htu,
+            .iat = @intCast(now_sec),
+            .jti = jti,
+            .nonce = dpop_nonce,
+            .ath = ath,
+            .noise = noise,
+        });
+
+        var auth_hdr_buf: [300]u8 = undefined;
+        var hdrs: [8]https_client.Header = undefined;
+        var count: usize = 0;
+        hdrs[count] = .{ .name = "DPoP", .value = proof };
+        count += 1;
+        if (access_token) |tok| {
+            const prefix = "DPoP ";
+            if (prefix.len + tok.len > auth_hdr_buf.len) return error.BufferTooSmall;
+            @memcpy(auth_hdr_buf[0..prefix.len], prefix);
+            @memcpy(auth_hdr_buf[prefix.len..][0..tok.len], tok);
+            hdrs[count] = .{ .name = "Authorization", .value = auth_hdr_buf[0 .. prefix.len + tok.len] };
+            count += 1;
+        }
+        if (extra_headers.len > hdrs.len - count) return error.BufferTooSmall;
+        for (extra_headers) |eh| {
+            hdrs[count] = eh;
+            count += 1;
+        }
+
+        return https_client.formatRequest(out_buf, .{
+            .method = method,
+            .host = self.hostSlice(),
+            .path = path,
+            .content_type = content_type,
+            .body = body,
+            .headers = hdrs[0..count],
+        });
+    }
+
+    pub fn classifyAuthChallenge(raw_response: []const u8) enum { ok, use_dpop_nonce, revoked, other_error } {
+        const parsed = https_client.parseResponseHead(raw_response, 65536) catch return .other_error;
+        if (parsed.status_code < 400) return .ok;
+        if (parsed.status_code == 401 or parsed.status_code == 403) {
+            if (https_client.findHeader(raw_response, parsed, "www-authenticate")) |wa| {
+                if (std.mem.indexOf(u8, wa, "use_dpop_nonce") != null) return .use_dpop_nonce;
+            }
+            return .revoked;
+        }
+        return .other_error;
+    }
+
     pub fn applyRegistrationResponse(
         self: *Client,
         raw_response: []const u8,
@@ -599,4 +679,50 @@ test "sync client full lifecycle, power-loss rollback, key-loss, and revocation"
     try after_revoke.bootFromStorage(&kv, device_key.default_store_name, default_store_name);
     try std.testing.expectEqual(Phase.revoked, after_revoke.phase);
     try std.testing.expectError(error.DeviceRevoked, after_revoke.buildSignedRequest(&req_buf, "GET", "/v1/bookshelf/manifest", null, "", clock, @splat('2'), null));
+}
+
+test "sync client builds RFC 9449 DPoP request and distinguishes nonce challenge from revocation" {
+    var kv = FakeKvStore{};
+    var client: Client = .{};
+    try client.initInPlace("preview.nihos.mikaki.org");
+    defer client.wipe();
+    try client.bootFromStorage(&kv, device_key.default_store_name, default_store_name);
+    var seed: [32]u8 = undefined;
+    for (&seed, 0..) |*b, i| b.* = @truncate(i * 13 + 7);
+    try client.provisionKey(&seed, 1, &kv, device_key.default_store_name);
+    client.active_peer = .{ .leaf_sha256 = @splat(1), .anchor_sha256 = @splat(2), .chain_depth = 2, .not_after = 2000000000 };
+
+    const clock = tls_trust.TrustedClock{ .unix_sec = 1798800000, .source = .host_test, .valid = true };
+    var req_buf: [2048]u8 = undefined;
+    const extra = [_]https_client.Header{
+        .{ .name = "If-None-Match", .value = "\"g1-abcd\"" },
+    };
+    const req = try client.buildDpopRequest(
+        &req_buf,
+        "GET",
+        "/v1/bookshelf/manifest",
+        "https://preview.nihos.mikaki.org/v1/bookshelf/manifest",
+        null,
+        "",
+        clock,
+        "jti-unique-0001",
+        "tok_test_access_token",
+        "nonce_test_1234",
+        &extra,
+        null,
+    );
+    try std.testing.expect(std.mem.indexOf(u8, req, "Authorization: DPoP tok_test_access_token\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, req, "DPoP: ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, req, "If-None-Match: \"g1-abcd\"\r\n") != null);
+
+    const nonce_resp =
+        "HTTP/1.1 401 Unauthorized\r\n" ++
+        "WWW-Authenticate: DPoP error=\"use_dpop_nonce\"\r\n" ++
+        "DPoP-Nonce: fresh-nonce-99\r\n\r\n";
+    try std.testing.expectEqual(.use_dpop_nonce, Client.classifyAuthChallenge(nonce_resp));
+    const parsed = try https_client.parseResponseHead(nonce_resp, 1024);
+    try std.testing.expectEqualStrings("fresh-nonce-99", https_client.findHeader(nonce_resp, parsed, "DPoP-Nonce").?);
+
+    const revoke_resp = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: DPoP error=\"invalid_token\"\r\n\r\n";
+    try std.testing.expectEqual(.revoked, Client.classifyAuthChallenge(revoke_resp));
 }

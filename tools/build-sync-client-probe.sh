@@ -45,11 +45,15 @@ cpu=generic_rv32+m+a+c+zicsr+zifencei
     -fno-stack-check -fno-stack-protector -fno-unwind-tables \
     -fentry=nih_native_start -T "$repo_root/probes/sync-client/esp32p4.ld" --gc-sections \
     "$repo_root/probes/sync-client/start.S" \
-    --dep timer_group --dep sync_pkg -Mroot="$repo_root/probes/sync-client/main.zig" \
+    --dep timer_group --dep sync_pkg --dep reader_pkg --dep kusa_excerpt -Mroot="$repo_root/probes/sync-client/main.zig" \
     -target riscv32-freestanding-none -mcpu="$cpu" -O ReleaseSafe \
     -Mtimer_group="$repo_root/src/soc/esp32p4/timer_group.zig" \
     -target riscv32-freestanding-none -mcpu="$cpu" -O ReleaseSafe \
     -Msync_pkg="$repo_root/src/sync_client_rv32_probe.zig" \
+    -target riscv32-freestanding-none -mcpu="$cpu" -O ReleaseSafe \
+    -Mreader_pkg="$repo_root/src/xy/reader.zig" \
+    -target riscv32-freestanding-none -mcpu="$cpu" -O ReleaseSafe \
+    --dep reader_pkg -Mkusa_excerpt="$repo_root/probes/sync-client/kusamakura_excerpt.zig" \
     -femit-bin="$out_dir/nihos-sync-client-probe.elf"
 
 "$python" -m esptool --chip esp32p4 elf2image \
