@@ -7,9 +7,13 @@
     "types": "wrangler types --strict-vars=false",
     "typecheck": "tsc --noEmit",
     "ingest": "node scripts/ingest-aozora.mjs",
-    "test": "node test/run-preview-tests.mjs",
+    "keygen": "node scripts/generate-rp-key.mjs",
+    "seed": "node scripts/seed-remote-catalog.mjs",
+    "test": "node test/run-preview-tests.mjs && node test/run-oidc-rp-tests.mjs",
     "dev": "wrangler dev --local --ip 127.0.0.1 --port 8787",
-    "dry-run": "wrangler deploy --dry-run --outdir dist"
+    "dry-run": "wrangler deploy --dry-run --outdir dist",
+    "dry-run:preview": "wrangler deploy --env preview --dry-run --outdir dist/preview",
+    "dry-run:production": "wrangler deploy --env production --dry-run --outdir dist/production"
   },
   "devDependencies": {
     "typescript": "5.9.3"

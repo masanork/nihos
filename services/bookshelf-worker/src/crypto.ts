@@ -123,6 +123,54 @@ export async function importEs256PublicKey(jwk: PublicEcJwk): Promise<CryptoKey>
   return crypto.subtle.importKey("jwk", clean, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
 }
 
+export async function importEs256PrivateKey(jwkJson: string): Promise<CryptoKey> {
+  const parsed: unknown = JSON.parse(jwkJson);
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error("invalid_private_jwk");
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (
+    obj.kty !== "EC" ||
+    obj.crv !== "P-256" ||
+    typeof obj.x !== "string" ||
+    typeof obj.y !== "string" ||
+    typeof obj.d !== "string"
+  ) {
+    throw new Error("invalid_private_jwk");
+  }
+  const clean: JsonWebKey = {
+    kty: "EC",
+    crv: "P-256",
+    x: obj.x,
+    y: obj.y,
+    d: obj.d,
+    ext: false,
+    key_ops: ["sign"],
+  };
+  return crypto.subtle.importKey("jwk", clean, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+}
+
+export async function signEs256Jwt(
+  header: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  privateKey: CryptoKey,
+): Promise<string> {
+  const hdrB64 = base64UrlEncode(encoder.encode(JSON.stringify(header)));
+  const payB64 = base64UrlEncode(encoder.encode(JSON.stringify(payload)));
+  const signingInput = encoder.encode(`${hdrB64}.${payB64}`);
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, signingInput);
+  return `${hdrB64}.${payB64}.${base64UrlEncode(new Uint8Array(sig))}`;
+}
+
+export function htmlEscape(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export async function verifyEs256Jwt(
   jwt: string,
   publicKey: CryptoKey,

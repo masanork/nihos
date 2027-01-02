@@ -174,12 +174,14 @@ async function main() {
     });
     await new Promise((resolve) => idpServer.listen(idpPort, "127.0.0.1", resolve));
 
-    // 2. Apply local D1 migration.
-    await runCmd(
-      "wrangler",
-      ["d1", "execute", "DB", "--local", "--persist-to", persistDir, "--file", "migrations/0001_init.sql"],
-      WORKER_ROOT,
-    );
+    // 2. Apply local D1 migrations.
+    for (const mig of ["migrations/0001_init.sql", "migrations/0002_oidc_rp.sql"]) {
+      await runCmd(
+        "wrangler",
+        ["d1", "execute", "DB", "--local", "--persist-to", persistDir, "--file", mig],
+        WORKER_ROOT,
+      );
+    }
 
     // 3. Start isolated local Worker preview with fault injection enabled for test only.
     const workerPort = await freePort();
@@ -189,10 +191,14 @@ async function main() {
       envFile,
       [
         `MIKAKI_ISSUER=${idpOrigin}`,
+        `MIKAKI_AUTHORIZATION_URI=${idpOrigin}/authorize`,
+        `MIKAKI_TOKEN_URI=${idpOrigin}/token`,
         `MIKAKI_JWKS_URI=${idpOrigin}/.well-known/jwks.json`,
         `MIKAKI_SESSION_CHECK_URI=${idpOrigin}/session/check`,
         `MIKAKI_CLIENT_ID=nihos-bookshelf-preview`,
+        `MIKAKI_RP_KEY_ID=nihos-test-1`,
         `BOOKS_PUBLIC_ORIGIN=${workerUrl}`,
+        `ALLOW_DIRECT_ID_TOKEN_LOGIN=1`,
         `ENABLE_FAULT_INJECTION=1`,
         `ADMIN_INGEST_TOKEN=${ADMIN_TOKEN}`,
       ].join("\n") + "\n",

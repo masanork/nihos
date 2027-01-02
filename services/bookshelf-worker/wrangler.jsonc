@@ -25,10 +25,74 @@
   ],
   "vars": {
     "MIKAKI_ISSUER": "https://auth.mikaki.org",
+    "MIKAKI_AUTHORIZATION_URI": "https://auth.mikaki.org/authorize",
+    "MIKAKI_TOKEN_URI": "https://auth.mikaki.org/token",
     "MIKAKI_JWKS_URI": "https://auth.mikaki.org/.well-known/jwks.json",
     "MIKAKI_SESSION_CHECK_URI": "https://auth.mikaki.org/session/check",
-    "MIKAKI_CLIENT_ID": "nihos-bookshelf-preview",
+    "MIKAKI_CLIENT_ID": "REPLACE_WITH_PREVIEW_CLIENT_UUID",
+    "MIKAKI_RP_KEY_ID": "nihos-preview-20270102",
     "BOOKS_PUBLIC_ORIGIN": "https://preview.nihos.mikaki.org",
+    "ALLOW_DIRECT_ID_TOKEN_LOGIN": "0",
     "ENABLE_FAULT_INJECTION": "0"
+  },
+  "env": {
+    "preview": {
+      "name": "nihos-bookshelf-preview",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "nihos-bookshelf-preview-db",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "BOOKS_BUCKET",
+          "bucket_name": "nihos-bookshelf-preview-r2"
+        }
+      ],
+      "vars": {
+        "MIKAKI_ISSUER": "https://auth.mikaki.org",
+        "MIKAKI_AUTHORIZATION_URI": "https://auth.mikaki.org/authorize",
+        "MIKAKI_TOKEN_URI": "https://auth.mikaki.org/token",
+        "MIKAKI_JWKS_URI": "https://auth.mikaki.org/.well-known/jwks.json",
+        "MIKAKI_SESSION_CHECK_URI": "https://auth.mikaki.org/session/check",
+        "MIKAKI_CLIENT_ID": "REPLACE_WITH_PREVIEW_CLIENT_UUID",
+        "MIKAKI_RP_KEY_ID": "nihos-preview-20270102",
+        "BOOKS_PUBLIC_ORIGIN": "https://preview.nihos.mikaki.org",
+        "ALLOW_DIRECT_ID_TOKEN_LOGIN": "0",
+        "ENABLE_FAULT_INJECTION": "0"
+      }
+    },
+    "production": {
+      "name": "nihos-bookshelf",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "nihos-bookshelf-db",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "BOOKS_BUCKET",
+          "bucket_name": "nihos-bookshelf-r2"
+        }
+      ],
+      "vars": {
+        "MIKAKI_ISSUER": "https://auth.mikaki.org",
+        "MIKAKI_AUTHORIZATION_URI": "https://auth.mikaki.org/authorize",
+        "MIKAKI_TOKEN_URI": "https://auth.mikaki.org/token",
+        "MIKAKI_JWKS_URI": "https://auth.mikaki.org/.well-known/jwks.json",
+        "MIKAKI_SESSION_CHECK_URI": "https://auth.mikaki.org/session/check",
+        "MIKAKI_CLIENT_ID": "REPLACE_WITH_PRODUCTION_CLIENT_UUID",
+        "MIKAKI_RP_KEY_ID": "nihos-prod-20270102",
+        "BOOKS_PUBLIC_ORIGIN": "https://nihos.mikaki.org",
+        "ALLOW_DIRECT_ID_TOKEN_LOGIN": "0",
+        "ENABLE_FAULT_INJECTION": "0"
+      }
+    }
   }
 }
