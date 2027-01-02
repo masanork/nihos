@@ -10,10 +10,15 @@ import {
 } from "./bookshelf";
 import { errorResponse, jsonResponse } from "./crypto";
 import {
+  handleActivateGet,
+  handleActivatePost,
+  handleBackchannelLogout,
   handleDeviceApprove,
   handleDeviceRevoke,
   handleDeviceStart,
   handleDeviceToken,
+  handleOidcCallback,
+  handleOidcLogin,
   handleOwnerLogin,
 } from "./mikaki_auth";
 
@@ -28,6 +33,16 @@ export default {
     try {
       if (method === "GET" && path === "/healthz") {
         response = jsonResponse({ ok: true, service: "nihos-bookshelf-preview" });
+      } else if (method === "GET" && path === "/v1/auth/oidc/login") {
+        response = await handleOidcLogin(request, env);
+      } else if (method === "GET" && path === "/oidc/callback") {
+        response = await handleOidcCallback(request, env);
+      } else if (method === "POST" && path === "/backchannel") {
+        response = await handleBackchannelLogout(request, env);
+      } else if (method === "GET" && path === "/activate") {
+        response = await handleActivateGet(request, env);
+      } else if (method === "POST" && path === "/activate") {
+        response = await handleActivatePost(request, env);
       } else if (method === "POST" && path === "/v1/auth/owner/login") {
         response = await handleOwnerLogin(request, env);
       } else if (method === "POST" && path === "/v1/auth/device/start") {

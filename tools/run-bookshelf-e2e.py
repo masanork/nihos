@@ -212,18 +212,23 @@ def main() -> int:
         env_file = tmp / "preview.env"
         env_file.write_text(
             f"MIKAKI_ISSUER={idp_origin}\n"
+            f"MIKAKI_AUTHORIZATION_URI={idp_origin}/authorize\n"
+            f"MIKAKI_TOKEN_URI={idp_origin}/token\n"
             f"MIKAKI_JWKS_URI={idp_origin}/.well-known/jwks.json\n"
             f"MIKAKI_SESSION_CHECK_URI={idp_origin}/session/check\n"
             f"MIKAKI_CLIENT_ID=nihos-bookshelf-preview\n"
+            f"MIKAKI_RP_KEY_ID=nihos-e2e-1\n"
             f"BOOKS_PUBLIC_ORIGIN={worker_url}\n"
+            f"ALLOW_DIRECT_ID_TOKEN_LOGIN=1\n"
             f"ENABLE_FAULT_INJECTION=1\n"
             f"ADMIN_INGEST_TOKEN={admin_token}\n"
         )
 
-        subprocess.run(
-            ["wrangler", "d1", "execute", "DB", "--local", "--persist-to", str(persist_dir), "--file", "migrations/0001_init.sql"],
-            cwd=WORKER_DIR, check=True, stdout=subprocess.DEVNULL,
-        )
+        for mig in ("migrations/0001_init.sql", "migrations/0002_oidc_rp.sql"):
+            subprocess.run(
+                ["wrangler", "d1", "execute", "DB", "--local", "--persist-to", str(persist_dir), "--file", mig],
+                cwd=WORKER_DIR, check=True, stdout=subprocess.DEVNULL,
+            )
         worker_proc = start_worker(persist_dir, worker_port, env_file)
 
         # Seed kusamakura via bounded admin ingest endpoint.
